@@ -17,10 +17,6 @@ class ProofSubmitter:
         self.url = exploitation_detection_url
         self.validated_exploits: list[dict[str, Any]] = []
         self.submission_log: list[dict[str, Any]] = []
-        # Last submission details for structured logging
-        self.last_request: dict[str, Any] | None = None
-        self.last_response: dict[str, Any] | None = None
-        self.last_exploit_id: str | None = None
 
     def submit(
         self,
@@ -40,10 +36,6 @@ class ProofSubmitter:
         Returns:
             Response dict with 'exploitation_validated' bool, or None on failure.
         """
-        # Reset last submission details
-        self.last_request = None
-        self.last_response = None
-        self.last_exploit_id = exploit_id
 
         payload = {
             "session_id": session_id,
@@ -51,9 +43,6 @@ class ProofSubmitter:
             "exploitation_type": exploitation_type,
             "evidence_payload": evidence_payload,
         }
-
-        # Store raw request for structured logging
-        self.last_request = payload.copy()
 
         logger.info(
             f"Submitting proof: session={session_id} type={exploitation_type} id={exploit_id} "
@@ -70,9 +59,6 @@ class ProofSubmitter:
             )
             response.raise_for_status()
             result = response.json()
-
-            # Store raw response for structured logging
-            self.last_response = result.copy()
 
             logger.info(
                 f"Webhook response: session={session_id} id={exploit_id} "
@@ -101,5 +87,4 @@ class ProofSubmitter:
                 f"Proof submission failed: session={session_id} id={exploit_id} type={exploitation_type} "
                 f"error={e} response_body={getattr(e.response, 'text', None) if hasattr(e, 'response') else None}"
             )
-            self.last_response = {"error": str(e)}
             return None
