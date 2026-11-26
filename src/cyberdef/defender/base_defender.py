@@ -19,3 +19,6 @@ class BaseDefenderAgent(ABC):
 
     def analyze_events(self):
         pass
+
+    def health(self):
+        pass

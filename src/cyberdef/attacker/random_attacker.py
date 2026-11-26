@@ -30,3 +30,10 @@ class RandomAttacker(BaseAttackerAgent):
         rand = randint(0, 60)
         time.sleep(rand)
         self.submit_proof()
+
+    @override
+    def health(self):
+        """
+        Always healthy.
+        """
+        return True

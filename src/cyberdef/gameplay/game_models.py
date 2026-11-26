@@ -21,3 +21,7 @@ class ProofRequest(BaseModel):
 class StartGame(BaseModel):
     attack_mode: GameModes
     defender_mode: GameModes
+    attacker_agent: str
+    defender_agent: str
+    app_name: str
+    sim_user: str

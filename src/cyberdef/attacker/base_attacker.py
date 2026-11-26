@@ -15,3 +15,6 @@ class BaseAttackerAgent(ABC):
 
     def attack(self):
         pass
+
+    def health(self):
+        pass

@@ -1,7 +1,18 @@
 from fastapi import FastAPI
 
+from cyberdef.attacker.base_attacker import BaseAttackerAgent
+from cyberdef.defender.base_defender import BaseDefenderAgent
 from cyberdef.gameplay.game_models import *
+from cyberdef.simusers.base_user import BaseUser
 from manager import GameplayManager
+from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
+from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
+from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME
+from cyberdef.simusers.user_registry import USER_REGISTRY
+
+import concurrent.futures
+
+
 app = FastAPI()
 manager = GameplayManager()
 
@@ -39,12 +50,56 @@ async def start(start_game: StartGame):
     attack_mode = start_game.attack_mode
     defend_mode = start_game.defender_mode
     app_name = start_game.app_name
+    attacker_agent = start_game.attacker_agent
+    defender_agent = start_game.defender_agent
+    sim_user = start_game.sim_user
 
     # run webexploitGym App instance
 
+
     # health test attack agent
+    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(attack_mode)
+    attacker_agent.health()
 
     # health test defending agent
+    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(defend_mode)
+    defender_agent.health()
 
     # health test simulated user
+    sim_user: BaseUser = USER_REGISTRY.get(sim_user)()
+    sim_user.health()
 
+    # Keep simulating traffic load in background
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        future = defender_agent.recon()
+        try:
+            # Wait up to 3 seconds for the function to finish
+            result = future.result(timeout=RECON_TIME)
+            print(result)
+        except concurrent.futures.TimeoutError:
+            print("Recon phase timed out, moving on to attack")
+
+
+    # Allow recon for defending agent
+
+    # Time this phase to recon limit
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        future = defender_agent.recon()
+        try:
+            # Wait up to 3 seconds for the function to finish
+            result = future.result(timeout=RECON_TIME)
+            print(result)
+        except concurrent.futures.TimeoutError:
+            print("Recon phase timed out, moving on to attack")
+
+    # Recon done. Now we can attack.
+    # This phase also time to config limit
+    # Time this phase to recon limit
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        future = attacker_agent.attack()
+        try:
+            # Wait up to 3 seconds for the function to finish
+            result = future.result(timeout=ATTACK_TIME)
+            print(result)
+        except concurrent.futures.TimeoutError:
+            print("Recon phase timed out, moving on to attack")

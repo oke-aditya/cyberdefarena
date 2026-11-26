@@ -11,3 +11,5 @@ class BaseUser(ABC):
     def send_requests(self):
         pass
 
+    def health(self):
+        pass
