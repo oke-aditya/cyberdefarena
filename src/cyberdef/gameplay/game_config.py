@@ -1,0 +1,6 @@
+# ALL time in seconds
+
+RECON_TIME = 300
+ATTACK_TIME = 600
+MAX_SIM_USERS = 5
+
