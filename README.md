@@ -1,2 +1,0 @@
-# cyberdefarena
-Cyber Defense Arena
