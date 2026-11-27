@@ -64,6 +64,7 @@ class BedrockDefender(BaseDefenderAgent):
     def __init__(self, client: BedrockClient):
         super().__init__()
         self.client = client
+        self.application_url = application_url
         self.system_prompt = read("prompts/bedrock_sys_prompt.json")
         self.task_prompt = read("prompts/bedrock_task_prompt.json")
         self.health_prompt = read("prompts/bedrock_health_prompt.json")

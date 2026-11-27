@@ -1,9 +1,11 @@
 from abc import ABC
+from typing import Optional
 
 
 class BaseDefenderAgent(ABC):
-    def __init__(self):
-        pass
+    def __init__(self, application_url: str, repo_path: Optional[str] = None):
+        self.application_url = application_url
+        self.repo_path = repo_path
 
     def flag_request_id(self):
         pass

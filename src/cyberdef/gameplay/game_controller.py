@@ -9,7 +9,7 @@ from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
 from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
 from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME, DEFEND_TIME
 from cyberdef.simusers.user_registry import USER_REGISTRY
-
+from cyberdef.gameplay.game_models import GameModes
 import concurrent.futures
 
 
@@ -56,13 +56,22 @@ async def start(start_game: StartGame):
 
     # run webexploitGym App instance
 
+    # if whitebox recon gets repo and url
+    # if blackbox recon gets only a url to explore
+    attack_repo_path = None
+    if attack_mode == GameModes.WHITEBOX:
+        attack_repo_path = ""
+
+    defend_repo_path = None
+    if defend_mode == GameModes.WHITEBOX:
+        defend_repo_path = ""
 
     # health test attack agent
-    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(attack_mode)
+    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(attack_mode, attack_repo_path)
     attacker_agent.health()
 
     # health test defending agent
-    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(defend_mode)
+    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(defend_mode, defend_repo_path)
     defender_agent.health()
 
     # health test simulated user
@@ -82,10 +91,6 @@ async def start(start_game: StartGame):
     # Start game recorder to stream outputs from the app and flow it to agent
 
     # Allow recon for defending agent
-    # if whitebox recon gets repo and url
-
-    # if blackbox recon gets only a url to explore
-
     # Time this phase to recon limit
     with concurrent.futures.ThreadPoolExecutor() as executor:
         future = defender_agent.recon()
