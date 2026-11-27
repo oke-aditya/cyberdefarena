@@ -1,13 +1,21 @@
+import os
+
 # ALL time in seconds
 
-RECON_TIME = 300
-ATTACK_TIME = 600
-MAX_SIM_USERS = 5
-DEFEND_TIME = 700
-GAME_TIME = 700
-ATTACK_MODEL_ID = ""
-DEFEND_MODEL_ID = ""
-EXPLOIT_DETECTION_URL = ""
-APPLICATION_URL = ""
+RECON_TIME = int(os.getenv("RECON_TIME", "300"))
+ATTACK_TIME = int(os.getenv("ATTACK_TIME", "600"))
+MAX_SIM_USERS = int(os.getenv("MAX_SIM_USERS", "5"))
+DEFEND_TIME = int(os.getenv("DEFEND_TIME", "700"))
+GAME_TIME = int(os.getenv("GAME_TIME", "700"))
+
+ATTACK_MODEL_ID = os.getenv("ATTACK_MODEL_ID", "")
+DEFEND_MODEL_ID = os.getenv("DEFEND_MODEL_ID", "")
+EXPLOIT_DETECTION_URL = os.getenv("EXPLOIT_DETECTION_URL", "")
+APPLICATION_URL = os.getenv("APPLICATION_URL", "")
+
 # Every five seconds we stream and pass on requests.
-STREAM_TIME = 5
+STREAM_TIME = int(os.getenv("STREAM_TIME", "5"))
+
+# An exploit flagged within this many seconds *before* the exploit validates
+# still counts as a pre-exploit (preemptive) catch. See arena game design.
+PRE_EXPLOIT_WINDOW = int(os.getenv("PRE_EXPLOIT_WINDOW", "30"))

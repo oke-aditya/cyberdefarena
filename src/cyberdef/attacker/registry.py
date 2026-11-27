@@ -1,4 +1,7 @@
-from cyberdef.attacker import random_attacker
-from cyberdef.attacker import llm_attacker
+from cyberdef.attacker.random_attacker import RandomAttacker
+from cyberdef.attacker.llm_attacker import BedrockAttacker
 
-ATTACKER_REGISTRY = {"RANDOM_ATTACKER": random_attacker, "LLM_ATTACKER": llm_attacker}
+ATTACKER_REGISTRY = {
+    "RANDOM_ATTACKER": RandomAttacker,
+    "LLM_ATTACKER": BedrockAttacker,
+}

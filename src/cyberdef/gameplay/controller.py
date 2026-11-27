@@ -102,14 +102,11 @@ async def start(start_game: StartGame):
     if sim_user.health():
         print("Simulator health success")
 
-    # Keep simulating traffic load in background
-    with concurrent.futures.ThreadPoolExecutor() as executor:
-        traffic_future = defender_agent.recon()
-        try:
-            traffic_result = traffic_future.result(timeout=GAME_TIME)
-            print(traffic_result)
-        except concurrent.futures.TimeoutError:
-            print("Recon phase timed out, moving on to attack")
+    # Keep simulating benign traffic load in the background for the whole game.
+    # NOTE: the phase structure below is placeholder pending the concurrency
+    # rewrite (attacker, defender and sim-users should share one live window).
+    traffic_executor = concurrent.futures.ThreadPoolExecutor()
+    traffic_future = traffic_executor.submit(sim_user.send_requests)
 
     # Start game recorder to stream outputs from the app and flow it to agent
 

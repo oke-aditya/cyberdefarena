@@ -1,7 +1,7 @@
-from cyberdef.defender import random_defender
-from cyberdef.defender import llm_defender
+from cyberdef.defender.random_defender import RandomDefenderAgent
+from cyberdef.defender.llm_defender import BedrockDefender
 
 DEFENDER_REGISTRY = {
-    "RANDOM_DEFENDER": random_defender,
-    "LLM_DEFENDER": llm_defender,
+    "RANDOM_DEFENDER": RandomDefenderAgent,
+    "LLM_DEFENDER": BedrockDefender,
 }
