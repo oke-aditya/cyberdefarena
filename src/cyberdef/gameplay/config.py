@@ -19,3 +19,7 @@ STREAM_TIME = int(os.getenv("STREAM_TIME", "5"))
 # An exploit flagged within this many seconds *before* the exploit validates
 # still counts as a pre-exploit (preemptive) catch. See arena game design.
 PRE_EXPLOIT_WINDOW = int(os.getenv("PRE_EXPLOIT_WINDOW", "30"))
+
+# Total false-positive penalty for the defender is capped at this (so blue
+# cannot bleed unboundedly by spamming flags). Flat -1 for now.
+FP_PENALTY_CAP = int(os.getenv("FP_PENALTY_CAP", "-1"))

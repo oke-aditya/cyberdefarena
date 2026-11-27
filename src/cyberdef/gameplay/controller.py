@@ -24,8 +24,8 @@ from cyberdef.gameplay.models import GameModes
 import concurrent.futures
 
 app = FastAPI()
-game_judge = GameJudge()
 game_recorder = GameRecorder(STREAM_TIME)
+game_judge = GameJudge(game_recorder)
 
 @app.get("/health")
 async def health():
@@ -37,9 +37,10 @@ async def proof(proof_request: ProofRequest):
     """
     Submit proof for attacker
     """
-    if game_judge.judge_attacker(proof_request):
-        return ProofAcceptedResponse
-    return ProofRejectedResponse
+    response = game_judge.judge_attacker(proof_request)
+    if response.get("exploitation_validated"):
+        return ProofAcceptedResponse(message="exploit validated")
+    return ProofRejectedResponse(message=response.get("reason", "not validated"))
 
 
 @app.post("/api/defender/flag")
@@ -48,10 +49,15 @@ async def flag(flag_request: FlagRequest):
     Flag request id for defender
     """
 
-    if game_judge.judge_defender(flag_request):
-        return FlagRequestAcceptedResponse
+    outcome = game_judge.judge_defender(flag_request)
+    if outcome.accepted:
+        return FlagRequestAcceptedResponse(
+            request_id=outcome.request_id, message=outcome.reason
+        )
 
-    return FlagRequestRejectedResponse
+    return FlagRequestRejectedResponse(
+        request_id=outcome.request_id or "", message=outcome.reason
+    )
 
 
 @app.post("/api/start")
