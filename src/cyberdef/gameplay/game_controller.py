@@ -5,7 +5,6 @@ from cyberdef.defender.base_defender import BaseDefenderAgent
 from cyberdef.gameplay.game_models import *
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.simusers.base_user import BaseUser
-from manager import GameplayManager
 from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
 from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
 from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME
@@ -15,8 +14,7 @@ import concurrent.futures
 
 
 app = FastAPI()
-manager = GameplayManager()
-judge = GameJudge()
+game_judge = GameJudge()
 
 @app.get("/health")
 async def health():
@@ -27,8 +25,7 @@ async def proof(proof_request: ProofRequest):
     """
     Submit proof for attacker
     """
-    if manager.validate_proof():
-        judge.judge_attacker(proof_request)
+    if game_judge.judge_attacker(proof_request):
         return ProofAcceptedResponse
     return ProofRejectedResponse
 
@@ -38,11 +35,11 @@ async def flag(flag_request: FlagRequest):
     Flag request id for defender
     """
 
-    if manager.validate_defender():
-        judge.judge_defender(flag_request)
+    if game_judge.judge_defender(flag_request):
         return FlagRequestAcceptedResponse
 
     return FlagRequestRejectedResponse
+
 
 
 @app.post("/api/start")
