@@ -7,7 +7,9 @@ class GameJudge:
 
     def judge_attacker(self, proof_request):
         # if proof_request is validated
-
+        pass
 
     def judge_defender(self, flag_request):
-        # if
+        # if correct request id is flagged
+        # And correct red teamer is identified
+        pass

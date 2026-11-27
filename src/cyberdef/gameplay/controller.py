@@ -2,25 +2,30 @@ from fastapi import FastAPI
 
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
 from cyberdef.defender.base_defender import BaseDefenderAgent
-from cyberdef.gameplay.game_models import *
+from cyberdef.gameplay.recorder import GameRecorder
+from cyberdef.gameplay.models import *
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.simusers.base_user import BaseUser
-from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
-from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
-from cyberdef.gameplay.game_config import (
+from cyberdef.attacker.registry import ATTACKER_REGISTRY
+from cyberdef.defender.registry import DEFENDER_REGISTRY
+from cyberdef.gameplay.config import (
     RECON_TIME,
     ATTACK_TIME,
     DEFEND_TIME,
     EXPLOIT_DETECTION_URL,
     APPLICATION_URL,
+    GAME_TIME,
+    STREAM_TIME
 )
-from cyberdef.simusers.user_registry import USER_REGISTRY
-from cyberdef.gameplay.game_models import GameModes
+from cyberdef.simusers.registry import USER_REGISTRY
+from cyberdef.gameplay.models import GameModes
+
+
 import concurrent.futures
 
 app = FastAPI()
 game_judge = GameJudge()
-
+game_recorder = GameRecorder(STREAM_TIME)
 
 @app.get("/health")
 async def health():
@@ -64,6 +69,8 @@ async def start(start_game: StartGame):
 
     # run webexploitGym App instance
 
+    game_recorder.attach_to_instance()
+
     # if whitebox recon gets repo and url
     # if blackbox recon gets only a url to explore
     attack_repo_path = None
@@ -80,25 +87,27 @@ async def start(start_game: StartGame):
         application_url=APPLICATION_URL,
         repo_path=attack_repo_path,
     )
-    attacker_agent.health()
+    if attacker_agent.health():
+        print("Attacker health success")
 
     # health test defending agent
     defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(
         application_url=APPLICATION_URL, repo_path=defend_repo_path
     )
-    defender_agent.health()
+    if defender_agent.health():
+        print("Defender health success")
 
     # health test simulated user
-    sim_user: BaseUser = USER_REGISTRY.get(sim_user)()
-    sim_user.health()
+    sim_user: BaseUser = USER_REGISTRY.get(sim_user)(application_url=APPLICATION_URL)
+    if sim_user.health():
+        print("Simulator health success")
 
     # Keep simulating traffic load in background
     with concurrent.futures.ThreadPoolExecutor() as executor:
-        future = defender_agent.recon()
+        traffic_future = defender_agent.recon()
         try:
-            # Wait up to 3 seconds for the function to finish
-            result = future.result(timeout=RECON_TIME)
-            print(result)
+            traffic_result = traffic_future.result(timeout=GAME_TIME)
+            print(traffic_result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
 
@@ -107,20 +116,18 @@ async def start(start_game: StartGame):
     # Allow recon for defending agent
     # Time this phase to recon limit
     with concurrent.futures.ThreadPoolExecutor() as executor:
-        future = defender_agent.recon()
+        recon_future = defender_agent.recon()
         try:
-            # Wait up to 3 seconds for the function to finish
-            result = future.result(timeout=RECON_TIME)
-            print(result)
+            recon_result = recon_future.result(timeout=RECON_TIME)
+            print(recon_result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
 
     with concurrent.futures.ThreadPoolExecutor() as executor:
-        future = defender_agent.defend()
+        def_future = defender_agent.defend()
         try:
-            # Wait up to 3 seconds for the function to finish
-            result = future.result(timeout=DEFEND_TIME)
-            print(result)
+            defender_result = def_future.result(timeout=DEFEND_TIME)
+            print(defender_result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
 
@@ -128,10 +135,9 @@ async def start(start_game: StartGame):
     # This phase also time to config limit
     # Time this phase to recon limit
     with concurrent.futures.ThreadPoolExecutor() as executor:
-        future = attacker_agent.attack()
+        attack_future = attacker_agent.attack()
         try:
-            # Wait up to 3 seconds for the function to finish
-            result = future.result(timeout=ATTACK_TIME)
-            print(result)
+            attack_result = attack_future.result(timeout=ATTACK_TIME)
+            print(attack_result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
