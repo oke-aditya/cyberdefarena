@@ -10,35 +10,30 @@ class RandomDefenderAgent(BaseDefenderAgent):
             application_url=application_url, repo_path=repo_path
         )
 
+    @override
     def flag_request_id(self):
+        """Flag a uniformly random observed request id, or None if nothing seen."""
         all_request_ids = self.read_events()
-        req_id = random.choice(all_request_ids)
-        return req_id
+        if not all_request_ids:
+            return None
+        return random.choice(all_request_ids)
 
     @override
     def read_events(self) -> list:
-        """
-        Random defender reads the events
-        """
-        pass
+        """Random defender keeps no state; it observes nothing."""
+        return []
 
     @override
     def recon(self):
-        """
-        Random defender does not recon
-        """
+        """Random defender does not recon."""
         pass
 
     @override
-    def analyze_events(self):
-        """
-        Random defender does not analyze events
-        """
+    def defend(self):
+        """Random defender does not actively analyze; it only flags at random."""
         pass
 
     @override
-    def health(self):
-        """
-        Always healthy.
-        """
+    def health(self) -> bool:
+        """Always healthy."""
         return True
