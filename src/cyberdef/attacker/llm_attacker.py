@@ -6,7 +6,7 @@ from typing import override, Optional
 
 from cyberdef.agents.bedrock import BedrockClient
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
-from proof_submitter import ProofSubmitter
+from cyberdef.attacker.proof_submitter import ProofSubmitter
 from cyberdef.gameplay.config import ATTACK_MODEL_ID
 
 
