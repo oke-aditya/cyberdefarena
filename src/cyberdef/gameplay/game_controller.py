@@ -7,18 +7,25 @@ from cyberdef.gameplay.judge import GameJudge
 from cyberdef.simusers.base_user import BaseUser
 from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
 from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
-from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME, DEFEND_TIME
+from cyberdef.gameplay.game_config import (
+    RECON_TIME,
+    ATTACK_TIME,
+    DEFEND_TIME,
+    EXPLOIT_DETECTION_URL,
+    APPLICATION_URL,
+)
 from cyberdef.simusers.user_registry import USER_REGISTRY
 from cyberdef.gameplay.game_models import GameModes
 import concurrent.futures
 
-
 app = FastAPI()
 game_judge = GameJudge()
+
 
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
 
 @app.post("/api/attacker/proof")
 async def proof(proof_request: ProofRequest):
@@ -28,6 +35,7 @@ async def proof(proof_request: ProofRequest):
     if game_judge.judge_attacker(proof_request):
         return ProofAcceptedResponse
     return ProofRejectedResponse
+
 
 @app.post("/api/defender/flag")
 async def flag(flag_request: FlagRequest):
@@ -67,11 +75,17 @@ async def start(start_game: StartGame):
         defend_repo_path = ""
 
     # health test attack agent
-    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(attack_mode, attack_repo_path)
+    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(
+        exploit_detection_url=EXPLOIT_DETECTION_URL,
+        application_url=APPLICATION_URL,
+        repo_path=attack_repo_path,
+    )
     attacker_agent.health()
 
     # health test defending agent
-    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(defend_mode, defend_repo_path)
+    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(
+        application_url=APPLICATION_URL, repo_path=defend_repo_path
+    )
     defender_agent.health()
 
     # health test simulated user
@@ -100,7 +114,6 @@ async def start(start_game: StartGame):
             print(result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
-
 
     with concurrent.futures.ThreadPoolExecutor() as executor:
         future = defender_agent.defend()

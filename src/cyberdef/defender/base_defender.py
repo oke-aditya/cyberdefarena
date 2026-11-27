@@ -3,7 +3,7 @@ from typing import Optional
 
 
 class BaseDefenderAgent(ABC):
-    def __init__(self, application_url: str, repo_path: Optional[str] = None):
+    def __init__(self, *, application_url: str, repo_path: Optional[str] = None):
         self.application_url = application_url
         self.repo_path = repo_path
 
@@ -24,4 +24,3 @@ class BaseDefenderAgent(ABC):
 
     def health(self) -> bool:
         pass
-

@@ -5,4 +5,3 @@ DEFENDER_REGISTRY = {
     "RANDOM_DEFENDER": random_defender,
     "LLM_DEFENDER": llm_defender,
 }
-

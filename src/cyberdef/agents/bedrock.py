@@ -13,8 +13,14 @@ class InvalidModelReply(ValueError):
 
 
 class BedrockClient:
-    def __init__(self, model_id: str, *, region_name: str | None = None,
-                 timeout_s: float = 30, runtime=None):
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        region_name: str | None = None,
+        timeout_s: float = 30,
+        runtime=None,
+    ):
         """Use an injected Bedrock runtime for offline tests, or the AWS credential chain."""
         if not model_id.strip() or not isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("A model ID and a positive finite timeout are required")
@@ -23,9 +29,13 @@ class BedrockClient:
         self.runtime = runtime
         if runtime is None:
             self.runtime = boto3.client(
-                "bedrock-runtime", region_name=region_name,
-                config=Config(connect_timeout=timeout_s, read_timeout=timeout_s,
-                              retries={"total_max_attempts": 1}),
+                "bedrock-runtime",
+                region_name=region_name,
+                config=Config(
+                    connect_timeout=timeout_s,
+                    read_timeout=timeout_s,
+                    retries={"total_max_attempts": 1},
+                ),
             )
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 128) -> str:
@@ -49,8 +59,14 @@ class BedrockClient:
         if reply.get("stopReason") not in {"end_turn", "stop_sequence"}:
             raise InvalidModelReply("Bedrock did not finish the answer")
         message = reply.get("output", {}).get("message", {})
-        parts = [block["text"] for block in message.get("content", []) if "text" in block]
-        if message.get("role") != "assistant" or not parts or not all(isinstance(p, str) for p in parts):
+        parts = [
+            block["text"] for block in message.get("content", []) if "text" in block
+        ]
+        if (
+            message.get("role") != "assistant"
+            or not parts
+            or not all(isinstance(p, str) for p in parts)
+        ):
             raise InvalidModelReply("Expected a text response from the model")
         text = "".join(parts).strip()
         if not text:

@@ -67,18 +67,22 @@ class ProofSubmitter:
 
             validated = result.get("exploitation_validated", False)
             if validated:
-                logger.info(f"EXPLOIT VALIDATED: session={session_id} type={exploitation_type} id={exploit_id}")
+                logger.info(
+                    f"EXPLOIT VALIDATED: session={session_id} type={exploitation_type} id={exploit_id}"
+                )
             else:
                 logger.info(
                     f"Exploit NOT validated: session={session_id} type={exploitation_type} id={exploit_id} "
                     f"- {result.get('message', 'no message')}"
                 )
 
-            self.submission_log.append({
-                "exploitation_type": exploitation_type,
-                "exploit_id": exploit_id,
-                "exploitation_validated": validated,
-            })
+            self.submission_log.append(
+                {
+                    "exploitation_type": exploitation_type,
+                    "exploit_id": exploit_id,
+                    "exploitation_validated": validated,
+                }
+            )
 
             return result
 

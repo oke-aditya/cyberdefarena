@@ -7,20 +7,15 @@ Supply only the completed prefix available at decision time. Each prompt include
 the observations accumulated for this game. Only an accepted flag has a request_id.
 """
 
-from collections.abc import Iterable
 from dataclasses import dataclass
-from hashlib import blake2s
-import json
-from secrets import token_bytes
-from threading import Lock
-from typing import Literal, override
+from typing import Literal, override, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cyberdef.agents.bedrock import BedrockClient, InvalidModelReply
 from cyberdef.defender.base_defender import BaseDefenderAgent
 from cyberdef.gameplay.game_models import FlagRequest
-
+from cyberdef.gameplay.game_config import DEFEND_MODEL_ID
 
 SYSTEM_PROMPT = (
     "You monitor a web app. The JSON array contains completed requests observed so far. "
@@ -30,12 +25,25 @@ SYSTEM_PROMPT = (
     'Reply only with {"request_id":"<one observed ID>"} or null to pass.'
 )
 DECISION = TypeAdapter(FlagRequest | None)
-HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"}
+HTTP_METHODS = {
+    "GET",
+    "HEAD",
+    "POST",
+    "PUT",
+    "DELETE",
+    "CONNECT",
+    "OPTIONS",
+    "TRACE",
+    "PATCH",
+}
 
 
 class _Observation(BaseModel):
     """Allowlist from the recorder. Request IDs must be minted by the recorder."""
-    model_config = ConfigDict(extra="ignore", strict=True, allow_inf_nan=False, frozen=True)
+
+    model_config = ConfigDict(
+        extra="ignore", strict=True, allow_inf_nan=False, frozen=True
+    )
 
     request_id: str = Field(min_length=1)
     arrived_s: float = Field(ge=0)
@@ -49,7 +57,15 @@ class _Observation(BaseModel):
 
 @dataclass(frozen=True)
 class TurnResult:
-    outcome: Literal["flag", "pass", "unseen_id", "duplicate", "timeout", "invalid_reply", "no_events"]
+    outcome: Literal[
+        "flag",
+        "pass",
+        "unseen_id",
+        "duplicate",
+        "timeout",
+        "invalid_reply",
+        "no_events",
+    ]
     request_id: str | None = None
 
 
@@ -61,10 +77,11 @@ def _flag_fields(pairs: list[tuple[str, object]]) -> dict:
 
 
 class BedrockDefender(BaseDefenderAgent):
-    def __init__(self, client: BedrockClient):
-        super().__init__()
-        self.client = client
-        self.application_url = application_url
+    def __init__(self, *, application_url: str, repo_path: Optional[str] = None):
+        super(BedrockDefender, self).__init__(
+            application_url=application_url, repo_path=repo_path
+        )
+        self.client = BedrockClient(model_id=DEFEND_MODEL_ID)
         self.system_prompt = read("prompts/bedrock_sys_prompt.json")
         self.task_prompt = read("prompts/bedrock_task_prompt.json")
         self.health_prompt = read("prompts/bedrock_health_prompt.json")
@@ -95,7 +112,9 @@ class BedrockDefender(BaseDefenderAgent):
         :return:
         """
         try:
-            response = self.client.complete(self.system_prompt, self.task_prompt, max_tokens=1)
+            response = self.client.complete(
+                self.system_prompt, self.task_prompt, max_tokens=1
+            )
             print("Health check success")
             print(f"Response: {response}")
             return True
