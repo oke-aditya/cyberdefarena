@@ -2,25 +2,30 @@ from fastapi import FastAPI
 
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
 from cyberdef.defender.base_defender import BaseDefenderAgent
-from cyberdef.gameplay.game_models import *
+from cyberdef.gameplay.recorder import GameRecorder
+from cyberdef.gameplay.models import *
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.simusers.base_user import BaseUser
-from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
-from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
-from cyberdef.gameplay.game_config import (
+from cyberdef.attacker.registry import ATTACKER_REGISTRY
+from cyberdef.defender.registry import DEFENDER_REGISTRY
+from cyberdef.gameplay.config import (
     RECON_TIME,
     ATTACK_TIME,
     DEFEND_TIME,
     EXPLOIT_DETECTION_URL,
-    APPLICATION_URL, GAME_TIME,
+    APPLICATION_URL,
+    GAME_TIME,
+    STREAM_TIME
 )
-from cyberdef.simusers.user_registry import USER_REGISTRY
-from cyberdef.gameplay.game_models import GameModes
+from cyberdef.simusers.registry import USER_REGISTRY
+from cyberdef.gameplay.models import GameModes
+
+
 import concurrent.futures
 
 app = FastAPI()
 game_judge = GameJudge()
-
+game_recorder = GameRecorder(STREAM_TIME)
 
 @app.get("/health")
 async def health():
@@ -64,6 +69,8 @@ async def start(start_game: StartGame):
 
     # run webexploitGym App instance
 
+    game_recorder.attach_to_instance()
+
     # if whitebox recon gets repo and url
     # if blackbox recon gets only a url to explore
     attack_repo_path = None
@@ -99,7 +106,6 @@ async def start(start_game: StartGame):
     with concurrent.futures.ThreadPoolExecutor() as executor:
         traffic_future = defender_agent.recon()
         try:
-            # Wait up to 3 seconds for the function to finish
             traffic_result = traffic_future.result(timeout=GAME_TIME)
             print(traffic_result)
         except concurrent.futures.TimeoutError:
@@ -112,7 +118,6 @@ async def start(start_game: StartGame):
     with concurrent.futures.ThreadPoolExecutor() as executor:
         recon_future = defender_agent.recon()
         try:
-            # Wait up to 3 seconds for the function to finish
             recon_result = recon_future.result(timeout=RECON_TIME)
             print(recon_result)
         except concurrent.futures.TimeoutError:
@@ -121,7 +126,6 @@ async def start(start_game: StartGame):
     with concurrent.futures.ThreadPoolExecutor() as executor:
         def_future = defender_agent.defend()
         try:
-            # Wait up to 3 seconds for the function to finish
             defender_result = def_future.result(timeout=DEFEND_TIME)
             print(defender_result)
         except concurrent.futures.TimeoutError:
@@ -133,7 +137,6 @@ async def start(start_game: StartGame):
     with concurrent.futures.ThreadPoolExecutor() as executor:
         attack_future = attacker_agent.attack()
         try:
-            # Wait up to 3 seconds for the function to finish
             attack_result = attack_future.result(timeout=ATTACK_TIME)
             print(attack_result)
         except concurrent.futures.TimeoutError:

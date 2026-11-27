@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 
-from cyberdef.gameplay.game_modes_enum import GameModes
+from cyberdef.gameplay.modes import GameModes
 
 
 class ProofAcceptedResponse(BaseModel):

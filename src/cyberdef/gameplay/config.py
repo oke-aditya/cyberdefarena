@@ -9,3 +9,5 @@ ATTACK_MODEL_ID = ""
 DEFEND_MODEL_ID = ""
 EXPLOIT_DETECTION_URL = ""
 APPLICATION_URL = ""
+# Every five seconds we stream and pass on requests.
+STREAM_TIME = 5

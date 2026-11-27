@@ -11,7 +11,7 @@ from typing import override, Optional
 
 from cyberdef.agents.bedrock import BedrockClient
 from cyberdef.defender.base_defender import BaseDefenderAgent
-from cyberdef.gameplay.game_config import DEFEND_MODEL_ID
+from cyberdef.gameplay.config import DEFEND_MODEL_ID
 
 
 class BedrockDefender(BaseDefenderAgent):
