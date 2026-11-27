@@ -7,7 +7,7 @@ from cyberdef.gameplay.judge import GameJudge
 from cyberdef.simusers.base_user import BaseUser
 from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
 from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
-from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME
+from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME, DEFEND_TIME
 from cyberdef.simusers.user_registry import USER_REGISTRY
 
 import concurrent.futures
@@ -41,15 +41,14 @@ async def flag(flag_request: FlagRequest):
     return FlagRequestRejectedResponse
 
 
-
 @app.post("/api/start")
 async def start(start_game: StartGame):
     """
     Start game for particular attack defense pair
     """
 
-    attack_mode = start_game.attack_mode
-    defend_mode = start_game.defender_mode
+    attack_mode: GameModes = start_game.attack_mode
+    defend_mode: GameModes = start_game.defender_mode
     app_name = start_game.app_name
     attacker_agent = start_game.attacker_agent
     defender_agent = start_game.defender_agent
@@ -80,8 +79,12 @@ async def start(start_game: StartGame):
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
 
+    # Start game recorder to stream outputs from the app and flow it to agent
 
     # Allow recon for defending agent
+    # if whitebox recon gets repo and url
+
+    # if blackbox recon gets only a url to explore
 
     # Time this phase to recon limit
     with concurrent.futures.ThreadPoolExecutor() as executor:
@@ -89,6 +92,16 @@ async def start(start_game: StartGame):
         try:
             # Wait up to 3 seconds for the function to finish
             result = future.result(timeout=RECON_TIME)
+            print(result)
+        except concurrent.futures.TimeoutError:
+            print("Recon phase timed out, moving on to attack")
+
+
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        future = defender_agent.defend()
+        try:
+            # Wait up to 3 seconds for the function to finish
+            result = future.result(timeout=DEFEND_TIME)
             print(result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")

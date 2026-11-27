@@ -17,8 +17,9 @@ class BaseDefenderAgent(ABC):
         """
         pass
 
-    def analyze_events(self):
+    def defend(self):
         pass
 
-    def health(self):
+    def health(self) -> bool:
         pass
+
