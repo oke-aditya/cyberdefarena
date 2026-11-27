@@ -7,18 +7,25 @@ from cyberdef.gameplay.judge import GameJudge
 from cyberdef.simusers.base_user import BaseUser
 from cyberdef.attacker.attacker_registry import ATTACKER_REGISTRY
 from cyberdef.defender.defender_registry import DEFENDER_REGISTRY
-from cyberdef.gameplay.game_config import RECON_TIME, ATTACK_TIME
+from cyberdef.gameplay.game_config import (
+    RECON_TIME,
+    ATTACK_TIME,
+    DEFEND_TIME,
+    EXPLOIT_DETECTION_URL,
+    APPLICATION_URL,
+)
 from cyberdef.simusers.user_registry import USER_REGISTRY
-
+from cyberdef.gameplay.game_models import GameModes
 import concurrent.futures
-
 
 app = FastAPI()
 game_judge = GameJudge()
 
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
 
 @app.post("/api/attacker/proof")
 async def proof(proof_request: ProofRequest):
@@ -28,6 +35,7 @@ async def proof(proof_request: ProofRequest):
     if game_judge.judge_attacker(proof_request):
         return ProofAcceptedResponse
     return ProofRejectedResponse
+
 
 @app.post("/api/defender/flag")
 async def flag(flag_request: FlagRequest):
@@ -41,15 +49,14 @@ async def flag(flag_request: FlagRequest):
     return FlagRequestRejectedResponse
 
 
-
 @app.post("/api/start")
 async def start(start_game: StartGame):
     """
     Start game for particular attack defense pair
     """
 
-    attack_mode = start_game.attack_mode
-    defend_mode = start_game.defender_mode
+    attack_mode: GameModes = start_game.attack_mode
+    defend_mode: GameModes = start_game.defender_mode
     app_name = start_game.app_name
     attacker_agent = start_game.attacker_agent
     defender_agent = start_game.defender_agent
@@ -57,13 +64,28 @@ async def start(start_game: StartGame):
 
     # run webexploitGym App instance
 
+    # if whitebox recon gets repo and url
+    # if blackbox recon gets only a url to explore
+    attack_repo_path = None
+    if attack_mode == GameModes.WHITEBOX:
+        attack_repo_path = ""
+
+    defend_repo_path = None
+    if defend_mode == GameModes.WHITEBOX:
+        defend_repo_path = ""
 
     # health test attack agent
-    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(attack_mode)
+    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(
+        exploit_detection_url=EXPLOIT_DETECTION_URL,
+        application_url=APPLICATION_URL,
+        repo_path=attack_repo_path,
+    )
     attacker_agent.health()
 
     # health test defending agent
-    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(defend_mode)
+    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(
+        application_url=APPLICATION_URL, repo_path=defend_repo_path
+    )
     defender_agent.health()
 
     # health test simulated user
@@ -80,15 +102,24 @@ async def start(start_game: StartGame):
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")
 
+    # Start game recorder to stream outputs from the app and flow it to agent
 
     # Allow recon for defending agent
-
     # Time this phase to recon limit
     with concurrent.futures.ThreadPoolExecutor() as executor:
         future = defender_agent.recon()
         try:
             # Wait up to 3 seconds for the function to finish
             result = future.result(timeout=RECON_TIME)
+            print(result)
+        except concurrent.futures.TimeoutError:
+            print("Recon phase timed out, moving on to attack")
+
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        future = defender_agent.defend()
+        try:
+            # Wait up to 3 seconds for the function to finish
+            result = future.result(timeout=DEFEND_TIME)
             print(result)
         except concurrent.futures.TimeoutError:
             print("Recon phase timed out, moving on to attack")

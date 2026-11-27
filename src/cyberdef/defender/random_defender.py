@@ -1,10 +1,15 @@
 import random
-from typing import override
+from typing import override, Optional
 
 from cyberdef.defender.base_defender import BaseDefenderAgent
 
 
 class RandomDefenderAgent(BaseDefenderAgent):
+    def __init__(self, *, application_url: str, repo_path: Optional[str] = None):
+        super(RandomDefenderAgent, self).__init__(
+            application_url=application_url, repo_path=repo_path
+        )
+
     def flag_request_id(self):
         all_request_ids = self.read_events()
         req_id = random.choice(all_request_ids)
