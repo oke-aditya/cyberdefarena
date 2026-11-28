@@ -15,17 +15,45 @@ from cyberdef.gameplay.config import (
     EXPLOIT_DETECTION_URL,
     APPLICATION_URL,
     GAME_TIME,
-    STREAM_TIME
+    STREAM_TIME,
+    EXPLOIT_TARGET_CONFIG,
 )
 from cyberdef.simusers.registry import USER_REGISTRY
 from cyberdef.gameplay.models import GameModes
+from cyberdef.exploit_detection.oracle.oracle import Oracle
 
 
 import concurrent.futures
+import json
+import os
+
+
+def load_target_config() -> dict:
+    """Target config for the in-process Oracle. Empty scope => validates nothing."""
+    if EXPLOIT_TARGET_CONFIG and os.path.isfile(EXPLOIT_TARGET_CONFIG):
+        with open(EXPLOIT_TARGET_CONFIG) as f:
+            return json.load(f)
+    return {"attack_scope": {}, "containers": [], "db_url": ""}
+
+
+def oracle_validate_fn(oracle: Oracle):
+    """Adapt an Oracle into the judge's ``oracle`` callable (proof -> verdict dict)."""
+
+    def validate(proof_request) -> dict:
+        return oracle.validate(
+            proof_request.exploitation_type,
+            proof_request.evidence_payload,
+            session_id=proof_request.session_id,
+            exploit_id=proof_request.exploit_id,
+        )
+
+    return validate
+
 
 app = FastAPI()
 game_recorder = GameRecorder(STREAM_TIME)
-game_judge = GameJudge(game_recorder)
+game_oracle = Oracle(load_target_config())
+game_judge = GameJudge(game_recorder, oracle=oracle_validate_fn(game_oracle))
 
 @app.get("/health")
 async def health():
@@ -35,12 +63,10 @@ async def health():
 @app.post("/api/attacker/proof")
 async def proof(proof_request: ProofRequest):
     """
-    Submit proof for attacker
+    Submit proof for attacker. The judge forwards it to the in-process oracle,
+    records the verdict + trace, and we return the oracle's verdict to the attacker.
     """
-    response = game_judge.judge_attacker(proof_request)
-    if response.get("exploitation_validated"):
-        return ProofAcceptedResponse(message="exploit validated")
-    return ProofRejectedResponse(message=response.get("reason", "not validated"))
+    return game_judge.judge_attacker(proof_request)
 
 
 @app.post("/api/defender/flag")

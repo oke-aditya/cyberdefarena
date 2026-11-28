@@ -24,9 +24,17 @@ class RandomAttacker(BaseAttackerAgent):
     @override
     def submit_proof(self):
         """
-        Follow protocol and randomly submit proofs consistently for one of the type
+        Follow protocol and submit a (random, unsubstantiated) proof for one type.
+        The oracle will almost always reject it — this is a baseline attacker.
         """
-        self.proof_submitter.submit(self.exploit_detection_url)
+        import uuid
+
+        self.proof_submitter.submit(
+            session_id="random_attacker",
+            exploit_id=str(uuid.uuid4()),
+            exploitation_type="remote_code_execution",
+            evidence_payload={},
+        )
 
     @override
     def analyze_repo(self):

@@ -13,6 +13,10 @@ DEFEND_MODEL_ID = os.getenv("DEFEND_MODEL_ID", "")
 EXPLOIT_DETECTION_URL = os.getenv("EXPLOIT_DETECTION_URL", "")
 APPLICATION_URL = os.getenv("APPLICATION_URL", "")
 
+# Path to a JSON target config for the in-process Oracle (attack_scope, containers,
+# db_url, endpoint_url). Empty -> an inert oracle that validates nothing.
+EXPLOIT_TARGET_CONFIG = os.getenv("EXPLOIT_TARGET_CONFIG", "")
+
 # Every five seconds we stream and pass on requests.
 STREAM_TIME = int(os.getenv("STREAM_TIME", "5"))
 

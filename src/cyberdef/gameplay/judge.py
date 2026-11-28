@@ -87,7 +87,7 @@ class GameJudge:
         if response.get("exploitation_validated") and self._exploit is None:
             self._exploit = ExploitRecord(
                 at=self._clock(),
-                exploit_type=getattr(proof_request, "exploit_type", None)
+                exploit_type=getattr(proof_request, "exploitation_type", None)
                 or response.get("exploitation_type"),
                 trace=response,
             )

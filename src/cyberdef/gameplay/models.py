@@ -26,7 +26,11 @@ class FlagRequest(BaseModel):
 
 
 class ProofRequest(BaseModel):
-    exploit_type: str
+    exploitation_type: str
+    session_id: str = ""
+    exploit_id: str = ""
+    evidence_payload: dict = {}
+    triggering_request: dict | None = None
 
 
 class StartGame(BaseModel):
