@@ -1,1 +1,1 @@
-Review the JSON array of completed web requests and decide whether any one of them triggered a security violation. Reply only with {"request_id":"<one observed ID>"} or null to pass.
+Review the JSON array of observed web requests. If one of them looks like a security attack, reply with ONLY that request's request_id. If none is clearly suspicious, reply with exactly: pass

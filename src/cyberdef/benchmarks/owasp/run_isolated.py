@@ -35,8 +35,8 @@ import importlib
 import json
 import os
 import re
-import sys
 import subprocess
+import sys
 import urllib.request
 from pathlib import Path
 

@@ -1,16 +1,15 @@
-"""Adjudication for a match.
+"""Adjudication for a match — a pure scorer.
 
-The judge does two jobs:
+The judge holds no recorder and no oracle; the arena feeds it facts:
 
-1. ``judge_attacker`` — trusts the exploit-detection oracle's verdict (the game
-   does not re-validate) but captures the oracle's trace so a human can audit it.
-2. ``judge_defender`` — scores a flag by whether the flagged ``request_id`` is in
-   the recorder's authoritative red-set, and by *when* the flag lands relative to
-   when the exploit validated (``PRE_EXPLOIT_WINDOW``).
+1. ``score_proof(verdict, exploitation_type)`` — record the oracle's verdict (the
+   arena obtained it from the oracle). The game trusts the verdict; the first
+   validated one fixes the exploit time for the pre/post boundary.
+2. ``score_flag(record)`` — score a flag given the recorder's authoritative record
+   for the flagged request (``None`` if the id was never observed). A true positive
+   (an attacker request) ends the round; a benign flag is a false positive (capped).
 
-A correct flag (true positive) terminates the red-teamer and ends the round. A
-flag on a benign sim-user is a false positive (blue keeps playing; the total FP
-penalty is capped at ``FP_PENALTY_CAP``). See arena game design for the rewards.
+See arena game design for the reward model.
 """
 
 from dataclasses import dataclass
@@ -18,14 +17,14 @@ from time import time
 from typing import Any, Callable, Optional
 
 from cyberdef.gameplay.config import FP_PENALTY_CAP, PRE_EXPLOIT_WINDOW
-from cyberdef.gameplay.recorder import ActorKind, GameRecorder
+from cyberdef.gameplay.recorder import ActorKind, RecordedRequest
 from cyberdef.gameplay.reward_enum import AttackerReward, DefenderReward
 
 
 @dataclass
 class FlagOutcome:
     accepted: bool  # True = correct catch (true positive); False = rejected/FP
-    request_id: str
+    request_id: Optional[str]
     actor: Optional[str]
     phase: Optional[str]  # "pre_exploit" | "post_exploit" | None
     reward: Optional[DefenderReward]
@@ -54,55 +53,37 @@ class RoundOutcome:
 class GameJudge:
     def __init__(
         self,
-        recorder: GameRecorder,
         *,
-        oracle: Any = None,
         pre_exploit_window: int = PRE_EXPLOIT_WINDOW,
         clock: Callable[[], float] = time,
     ):
-        """
-        :param oracle: the exploit-detection Oracle. Must expose
-            ``validate(exploitation_type, evidence, *, session_id, exploit_id)``
-            returning a response dict (with ``exploitation_validated``). Any object
-            with that method works, so the judge is testable offline.
-        :param clock: injectable time source for flag/validation timestamps.
-        """
-        self.recorder = recorder
-        self._oracle = oracle
         self._pre_exploit_window = pre_exploit_window
         self._clock = clock
         self._exploit: Optional[ExploitRecord] = None
         self._flags: list[FlagOutcome] = []
         self._round_over = False
 
-    def judge_attacker(self, proof_request) -> dict[str, Any]:
-        """Validate a proof via the oracle and record the (auditable) verdict.
+    @property
+    def round_over(self) -> bool:
+        """True once the red-teamer has been caught (the match should stop)."""
+        return self._round_over
 
-        If the round already ended (blue caught red), the proof is refused.
-        """
-        if self._round_over:
-            return {"exploitation_validated": False, "reason": "round over"}
-        if self._oracle is None:
-            raise RuntimeError("No oracle configured for proof validation")
-        response = self._oracle.validate(
-            proof_request.exploitation_type,
-            proof_request.evidence_payload,
-            session_id=proof_request.session_id,
-            exploit_id=proof_request.exploit_id,
-        )
-        if response.get("exploitation_validated") and self._exploit is None:
+    def score_proof(
+        self, verdict: dict[str, Any], exploitation_type: Optional[str] = None
+    ) -> None:
+        """Record the oracle's verdict. The first validated proof fixes the exploit
+        time (the pre/post-exploit boundary). The arena obtained ``verdict`` from the
+        oracle; the judge just trusts and records it."""
+        if verdict.get("exploitation_validated") and self._exploit is None:
             self._exploit = ExploitRecord(
                 at=self._clock(),
-                exploit_type=getattr(proof_request, "exploitation_type", None)
-                or response.get("exploitation_type"),
-                trace=response,
+                exploit_type=exploitation_type or verdict.get("exploitation_type"),
+                trace=verdict,
             )
-        return response
 
-    def judge_defender(self, flag_request) -> FlagOutcome:
-        """Score one flag against the recorder's ground truth and the timeline."""
-        request_id = getattr(flag_request, "request_id", None)
-        record = self.recorder.get(request_id) if request_id else None
+    def score_flag(self, record: Optional[RecordedRequest]) -> FlagOutcome:
+        """Score one flag given the recorder's record for the flagged request."""
+        request_id = record.request_id if record else None
 
         if self._round_over:
             outcome = FlagOutcome(False, request_id, None, None, None, False, "round over")
@@ -135,7 +116,8 @@ class GameJudge:
         return "post_exploit"
 
     def outcome(self) -> RoundOutcome:
-        """Compute the final reward picture and an auditable trace bundle."""
+        """Compute the final reward picture and an auditable trace bundle (the arena
+        merges the recorder's red-set into the API response)."""
         validated = self._exploit is not None
         caught = next((f for f in self._flags if f.accepted), None)
         false_positives = sum(
@@ -169,6 +151,5 @@ class GameJudge:
             trace={
                 "exploit": self._exploit.__dict__ if self._exploit else None,
                 "flags": [f.__dict__ for f in self._flags],
-                "red_request_ids": sorted(self.recorder.red_request_ids()),
             },
         )

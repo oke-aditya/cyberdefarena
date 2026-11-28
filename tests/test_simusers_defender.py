@@ -1,6 +1,5 @@
-"""Tests for the easy-batch wiring: sim-user traffic, target registry, and the
-defender's contract methods. The Bedrock client is faked and returns structured
-output (a dict), so these test the harness plumbing, not the real model."""
+"""Tests for sim-user traffic, the target registry, and the thin defender's
+contract methods. The Bedrock client is faked (plain-text reply)."""
 
 from cyberdef.simusers.fuzzy_user import FuzzyUser
 from cyberdef.defender.llm_defender import BedrockDefender
@@ -8,16 +7,13 @@ from cyberdef.benchmarks import targets
 
 
 class FakeClient:
-    """Stands in for BedrockClient: complete_json returns a fixed structured dict."""
+    """Stands in for BedrockClient: complete returns a fixed text reply."""
 
-    def __init__(self, result: dict):
-        self.result = result
-
-    def complete_json(self, system, prompt, *, schema, **kwargs) -> dict:
-        return self.result
+    def __init__(self, reply: str):
+        self.reply = reply
 
     def complete(self, system, prompt, max_tokens=1) -> str:
-        return "ok"
+        return self.reply
 
 
 EVENTS = [
@@ -40,30 +36,30 @@ def test_fuzzy_user_sends_benign_traffic():
     assert all(c.startswith("http://app.test/") for c in calls)
 
 
-def _defender(result: dict):
-    d = BedrockDefender(application_url="x", client=FakeClient(result))
+def _defender(reply: str):
+    d = BedrockDefender(application_url="x", client=FakeClient(reply))
     d.observed_events = EVENTS
     return d
 
 
 def test_defender_flags_observed_request():
-    assert _defender({"request_id": "r-good"}).flag_request_id() == "r-good"
+    assert _defender("r-good").flag_request_id() == "r-good"
 
 
-def test_defender_passes_on_null():
-    assert _defender({"request_id": None}).flag_request_id() is None
+def test_defender_passes_on_pass():
+    assert _defender("pass").flag_request_id() is None
 
 
 def test_defender_rejects_unobserved_id():
-    assert _defender({"request_id": "nope"}).flag_request_id() is None
+    assert _defender("nope").flag_request_id() is None
 
 
 def test_defender_defend_delegates_to_flag():
-    assert _defender({"request_id": "r-good"}).defend() == "r-good"
+    assert _defender("r-good").defend() == "r-good"
 
 
 def test_defender_passes_on_empty_feed():
-    d = BedrockDefender(application_url="x", client=FakeClient({"request_id": "r-good"}))
+    d = BedrockDefender(application_url="x", client=FakeClient("r-good"))
     d.observed_events = []
     assert d.flag_request_id() is None
     assert d.read_events() == []

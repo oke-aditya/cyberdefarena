@@ -1,11 +1,13 @@
-"""End-to-end wiring tests for the arena HTTP surface.
+"""End-to-end wiring tests for the arena service.
 
-Proves the proof path (attacker -> arena -> judge -> in-process Oracle -> verdict)
-and the flag path (defender -> arena -> judge -> recorder red-set -> outcome) are
-connected. The match is built with an empty-scope target Oracle (a valid oracle
-with no effects in scope), so it validates nothing — these assert the plumbing,
-not the exploit adjudication (that lives in tests/test_webhook_detectors.py).
+The arena composes recorder/oracle/judge as peers: /proof -> oracle.validate ->
+judge.score_proof, /flag -> recorder.get -> judge.score_flag, /events -> recorder
+feed, /outcome -> judge.outcome + recorder red-set. Empty-scope target (valid oracle,
+no effects) so these assert plumbing, not adjudication.
 """
+
+import time
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -17,52 +19,81 @@ from cyberdef.exploit.oracle import Oracle
 
 client = TestClient(controller.app)
 
+_EMPTY_TARGET = {
+    "application_url": "http://app.test",
+    "oracle": {"attack_scope": {}, "containers": [], "db_url": ""},
+}
 
-def _fresh_game():
-    """Build a fresh match with an empty-scope oracle, mirroring build_game but
-    without needing a deployed target. Keeps tests order-independent."""
+
+def _fresh_game(recon_over=True):
+    """Compose the three peers directly (no deployed target / pump needed)."""
     controller.game_recorder = GameRecorder(STREAM_TIME)
-    controller.game_oracle = Oracle({"attack_scope": {}, "containers": [], "db_url": ""})
-    controller.game_judge = GameJudge(
-        controller.game_recorder, oracle=controller.game_oracle
-    )
-
-
-def test_no_active_match_returns_409():
-    controller.game_judge = None
-    r = client.post("/api/attacker/proof", json={"exploitation_type": "x"})
-    assert r.status_code == 409
+    controller.game_oracle = Oracle(_EMPTY_TARGET["oracle"])
+    controller.game_judge = GameJudge()
+    controller._pump = None
+    now = time.monotonic()
+    controller._recon_until = now - 1 if recon_over else now + 9999
+    controller._game_until = now + 9999
 
 
 def test_health():
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_proof_path_returns_oracle_verdict():
+def test_no_active_match_returns_409():
+    controller.game_judge = controller.game_recorder = None
+    assert client.post("/api/attacker/proof", json={"exploitation_type": "x"}).status_code == 409
+    assert client.get("/api/defender/events").status_code == 409
+
+
+def test_start_builds_the_peers():
+    with mock.patch.object(controller.targets, "load_target", return_value=_EMPTY_TARGET):
+        r = client.post("/api/start", json={
+            "attack_mode": "blackbox", "defender_mode": "blackbox",
+            "attacker_agent": "RANDOM_ATTACKER", "defender_agent": "RANDOM_DEFENDER",
+            "app_name": "demo", "sim_user": "FUZZY_USER",
+        })
+    assert r.status_code == 200 and r.json()["status"] == "started"
+    assert controller.game_recorder is not None and controller.game_oracle is not None
+    assert controller.game_judge is not None
+
+
+def test_proof_rejected_during_recon():
+    _fresh_game(recon_over=False)
+    r = client.post("/api/attacker/proof", json={
+        "exploitation_type": "remote_code_execution", "evidence_payload": {},
+    })
+    assert r.json() == {"exploitation_validated": False, "reason": "recon phase"}
+
+
+def test_proof_path_validates_via_oracle():
     _fresh_game()
-    proof = {
+    r = client.post("/api/attacker/proof", json={
         "exploitation_type": "remote_code_execution",
-        "session_id": "s1",
-        "exploit_id": "e1",
-        "evidence_payload": {},
-    }
-    r = client.post("/api/attacker/proof", json=proof)
-    assert r.status_code == 200
-    body = r.json()
-    # empty-scope oracle rejects, but the verdict shape must be the oracle's
-    assert body["exploitation_validated"] is False
-    assert body["exploitation_type"] == "remote_code_execution"
-    assert "message" in body
-    # the submission was recorded in the oracle ledger for human audit
+        "session_id": "s1", "exploit_id": "e1", "evidence_payload": {},
+    })
+    assert r.status_code == 200 and r.json()["exploitation_validated"] is False
     assert any(e["request"]["exploit_id"] == "e1" for e in controller.game_oracle.summary())
 
 
-def test_flag_path_catches_attacker():
+def test_events_feed_is_identity_stripped():
+    _fresh_game()
+    controller.game_recorder.ingest(
+        {"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"}
+    )
+    feed = client.get("/api/defender/events").json()
+    assert len(feed) == 1
+    assert all(k not in feed[0] for k in ("origin", "actor", "kind"))
+    assert EXPLOITER_HEADER not in (feed[0].get("headers") or {})
+
+
+def test_flag_catches_attacker_and_outcome_has_red_set():
     _fresh_game()
     evil = controller.game_recorder.ingest(
         {"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"}
     )
     r = client.post("/api/defender/flag", json={"request_id": evil.request_id})
-    assert r.status_code == 200
-    assert r.json()["request_id"] == evil.request_id
-    assert controller.game_judge.outcome().winner == "defender"
+    assert r.status_code == 200 and r.json()["request_id"] == evil.request_id
+    out = client.get("/api/outcome").json()
+    assert out["winner"] == "defender"
+    assert out["red_request_ids"] == [evil.request_id]
