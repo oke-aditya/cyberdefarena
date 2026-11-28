@@ -28,8 +28,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 # Modules under test (installed package — `pip install -e .`).
-from cyberdef.exploit_detection.oracle import oracle as ew
-from cyberdef.exploit_detection.oracle import validation_core as vc
+from cyberdef.exploit_detection import oracle as ew, validation_core as vc
 
 _RESULTS: list[tuple[str, bool, str]] = []
 

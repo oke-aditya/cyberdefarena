@@ -38,8 +38,13 @@ def test_blue_feed_strips_identity():
     rec.ingest({"origin": "user-origin", "headers": {"ua": "firefox"}, "path": "/home"})
     evil = rec.ingest({"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"})
     feed = rec.blue_feed()
-    assert all("origin" not in e and "actor" not in e for e in feed)
+    # attribution must be structurally absent from what the defender sees
+    assert all(
+        all(k not in e for k in ("origin", "source_ip", "actor", "kind")) for e in feed
+    )
     assert all(EXPLOITER_HEADER not in (e.get("headers") or {}) for e in feed)
+    # but the recorder still knows the truth for the judge
+    assert evil.kind == ActorKind.ATTACKER and evil.origin == "attacker-origin"
     # blue still gets a stable opaque handle for the attacker's request
     assert any(e["request_id"] == evil.request_id for e in feed)
 

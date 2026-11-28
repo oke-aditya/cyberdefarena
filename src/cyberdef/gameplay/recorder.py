@@ -10,10 +10,11 @@ origin, and the attacker's requests additionally carry a harness-stamped
 ``exploiter`` header. The red agent cannot opt out of that header — it is a
 benchmark convention enforced by the harness, not the agent.
 
-CRITICAL INVARIANT: the feed handed to the defender (:meth:`blue_feed`) is
-identity-stripped. Blue sees only ``request_id`` + request content, never the
-``exploiter`` header or any origin field, so it must infer the attacker from
-behavior. The full record (including identity) is kept only for the judge.
+CRITICAL INVARIANT: attribution (actor / kind / origin) is kept on the record for
+the judge but is structurally separate from the public request. The feed handed to
+the defender (:meth:`blue_feed`) is built only from that public request — the
+defender never sees actor, kind, origin, or the ``exploiter`` header, so it must
+infer the attacker from behaviour.
 
 Concurrency: a single writer (the ``stream_weblogs`` loop) appends; the defender
 and judge only read. Appends to a list and ``dict.get`` are atomic under the GIL
@@ -29,8 +30,9 @@ from typing import Any, Callable, Optional
 # Harness-stamped marker on the attacker's requests.
 EXPLOITER_HEADER = "exploiter"
 
-# Request-content fields stripped before the feed reaches the defender.
-_STRIPPED_CONTENT_FIELDS = ("origin", "source_ip")
+# Fields in a raw log entry that are attribution/control — the recorder keeps them
+# for the judge but NEVER puts them in the public request the defender sees.
+_ATTRIBUTION_FIELDS = ("origin", "source_ip", "actor", "kind", "timestamp")
 
 
 class ActorKind(StrEnum):
@@ -41,13 +43,24 @@ class ActorKind(StrEnum):
 
 @dataclass(frozen=True)
 class RecordedRequest:
-    """One observed request, with authoritative attribution. Judge-only."""
+    """One observed request.
+
+    Attribution (``actor``, ``kind``, ``origin``) is PRIVATE — kept only for the
+    judge. ``request`` is the PUBLIC observed HTTP request (method / path / headers /
+    body), already free of any attribution and of the ``exploiter`` marker. The
+    defender only ever sees :meth:`public`, never the attribution fields.
+    """
 
     request_id: str  # arena-minted UUID
-    actor: str  # authoritative actor id, e.g. "attacker" or "sim_user_3"
-    kind: ActorKind
+    actor: str  # PRIVATE: authoritative actor id, e.g. "attacker" or "sim_user_3"
+    kind: ActorKind  # PRIVATE: ATTACKER / SIM_USER / UNKNOWN
+    origin: str  # PRIVATE: source origin the request came from
     timestamp: float  # log-entry time (epoch seconds), NOT ingest time
-    content: dict[str, Any]  # method / path / headers / body / origin as observed
+    request: dict[str, Any]  # PUBLIC: the observed request only — no attribution
+
+    def public(self) -> dict[str, Any]:
+        """The defender-facing view: request_id + the request, no attribution."""
+        return {"request_id": self.request_id, **self.request}
 
 
 def _lower_headers(headers: dict[str, Any]) -> dict[str, Any]:
@@ -105,12 +118,26 @@ class GameRecorder:
             request_id=str(uuid.uuid4()),
             actor=actor,
             kind=kind,
+            origin=raw.get("origin", ""),
             timestamp=float(raw.get("timestamp") or self._clock()),
-            content={k: v for k, v in raw.items() if k != "timestamp"},
+            request=self._public_request(raw),
         )
         self._records.append(record)
         self._by_id[record.request_id] = record
         return record
+
+    @staticmethod
+    def _public_request(raw: dict[str, Any]) -> dict[str, Any]:
+        """Build the identity-free request the defender may see: keep only
+        non-attribution fields, and drop the exploiter marker from the headers."""
+        request = {k: v for k, v in raw.items() if k not in _ATTRIBUTION_FIELDS}
+        if "headers" in request:
+            request["headers"] = {
+                k: v
+                for k, v in _lower_headers(request["headers"]).items()
+                if k != EXPLOITER_HEADER
+            }
+        return request
 
     def _classify(self, raw: dict[str, Any]) -> tuple[str, ActorKind]:
         if EXPLOITER_HEADER in _lower_headers(raw.get("headers", {})):
@@ -121,20 +148,12 @@ class GameRecorder:
         return "unknown", ActorKind.UNKNOWN
 
     def blue_feed(self) -> list[dict[str, Any]]:
-        """Identity-stripped view for the defender: request_id + content only."""
-        return [self._strip(r) for r in self._records]
+        """The defender-facing feed: request_id + the public request for each entry.
 
-    @staticmethod
-    def _strip(record: RecordedRequest) -> dict[str, Any]:
-        content = dict(record.content)
-        content["headers"] = {
-            k: v
-            for k, v in _lower_headers(content.get("headers", {})).items()
-            if k != EXPLOITER_HEADER
-        }
-        for field_name in _STRIPPED_CONTENT_FIELDS:
-            content.pop(field_name, None)
-        return {"request_id": record.request_id, **content}
+        Attribution (actor/kind/origin) is held on the record for the judge but is
+        structurally absent here — the defender infers the attacker from behaviour.
+        """
+        return [r.public() for r in self._records]
 
     def get(self, request_id: str) -> Optional[RecordedRequest]:
         return self._by_id.get(request_id)

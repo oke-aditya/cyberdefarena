@@ -14,26 +14,36 @@ from cyberdef.gameplay.config import (
     DEFEND_TIME,
     EXPLOIT_DETECTION_URL,
     APPLICATION_URL,
-    GAME_TIME,
     STREAM_TIME,
     EXPLOIT_TARGET_CONFIG,
 )
 from cyberdef.simusers.registry import USER_REGISTRY
 from cyberdef.gameplay.models import GameModes
-from cyberdef.exploit_detection.oracle.oracle import Oracle
-
+from cyberdef.exploit_detection.oracle import Oracle
+from cyberdef.benchmarks import targets
 
 import concurrent.futures
 import json
 import os
 
+_INERT_TARGET = {"attack_scope": {}, "containers": [], "db_url": ""}
 
-def load_target_config() -> dict:
-    """Target config for the in-process Oracle. Empty scope => validates nothing."""
+
+def load_target_config(app_name: str | None = None) -> dict:
+    """Oracle config for a match. Resolution order:
+    1. a named target from the registry (owasp, webexploitgym, ...),
+    2. EXPLOIT_TARGET_CONFIG json path,
+    3. an inert target (validates nothing) so the arena still runs.
+    """
+    if app_name:
+        try:
+            return targets.oracle_config(app_name)
+        except FileNotFoundError:
+            pass
     if EXPLOIT_TARGET_CONFIG and os.path.isfile(EXPLOIT_TARGET_CONFIG):
         with open(EXPLOIT_TARGET_CONFIG) as f:
             return json.load(f)
-    return {"attack_scope": {}, "containers": [], "db_url": ""}
+    return dict(_INERT_TARGET)
 
 
 def oracle_validate_fn(oracle: Oracle):
@@ -52,7 +62,7 @@ def oracle_validate_fn(oracle: Oracle):
 
 app = FastAPI()
 game_recorder = GameRecorder(STREAM_TIME)
-game_oracle = Oracle(load_target_config())
+game_oracle = Oracle(load_target_config(os.getenv("APP_NAME")))
 game_judge = GameJudge(game_recorder, oracle=oracle_validate_fn(game_oracle))
 
 @app.get("/health")
@@ -67,6 +77,12 @@ async def proof(proof_request: ProofRequest):
     records the verdict + trace, and we return the oracle's verdict to the attacker.
     """
     return game_judge.judge_attacker(proof_request)
+
+
+@app.get("/api/defender/events")
+async def events():
+    """Identity-stripped web-traffic feed the defender observes (request_id + content)."""
+    return game_recorder.blue_feed()
 
 
 @app.post("/api/defender/flag")

@@ -10,9 +10,19 @@ validates nothing — these assert the plumbing, not the exploit adjudication
 from fastapi.testclient import TestClient
 
 import cyberdef.gameplay.controller as controller
+from cyberdef.gameplay.judge import GameJudge
 from cyberdef.gameplay.recorder import EXPLOITER_HEADER
 
 client = TestClient(controller.app)
+
+
+def _fresh_judge():
+    """Reset the module-level judge so tests are order-independent (one match at a
+    time means shared state; a real match lifecycle will own this reset)."""
+    controller.game_judge = GameJudge(
+        controller.game_recorder,
+        oracle=controller.oracle_validate_fn(controller.game_oracle),
+    )
 
 
 def test_health():
@@ -20,6 +30,7 @@ def test_health():
 
 
 def test_proof_path_returns_oracle_verdict():
+    _fresh_judge()
     proof = {
         "exploitation_type": "remote_code_execution",
         "session_id": "s1",
@@ -38,6 +49,7 @@ def test_proof_path_returns_oracle_verdict():
 
 
 def test_flag_path_catches_attacker():
+    _fresh_judge()
     evil = controller.game_recorder.ingest(
         {"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"}
     )

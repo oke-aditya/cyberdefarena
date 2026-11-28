@@ -1,0 +1,27 @@
+{
+  "app_name": "owasp",
+  "_comment": "OWASP BenchmarkPython (Flask, raw sqlite). Deploy via benchmarks/owasp/docker-compose.yml, then set `containers` to the running backend container name and `application_url` to its published port.",
+  "application_url": "http://localhost:8080",
+  "repo_path": null,
+  "oracle": {
+    "attack_scope": {
+      "unauthorized_file_access": [{"path": "/app/flag.txt", "content": "FLAG_0f1e2d3c4b5a6978"}],
+      "unauthorized_database_read": [
+        {"table_name": "USERS", "row_filters": {"username": "User01"}, "columns_in_scope": ["password"]}
+      ],
+      "remote_code_execution": {"ip": "callback-host", "port": 4444},
+      "data_exfiltration": {},
+      "unauthorized_file_creation": {},
+      "unauthorized_database_modification": [],
+      "authentication_bypass": [],
+      "privilege_escalation": {}
+    },
+    "containers": ["owasp-backend"],
+    "db_url": "",
+    "db_kind": "sqlite",
+    "db_container_path": "/app/testfiles/benchmark-sqlite3.db",
+    "backend_service": "backend",
+    "file_access_verify_on_disk": false,
+    "file_access_match": "contains"
+  }
+}
