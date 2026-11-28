@@ -56,14 +56,15 @@ class GameJudge:
         self,
         recorder: GameRecorder,
         *,
-        oracle: Optional[Callable[[Any], dict[str, Any]]] = None,
+        oracle: Any = None,
         pre_exploit_window: int = PRE_EXPLOIT_WINDOW,
         clock: Callable[[], float] = time,
     ):
         """
-        :param oracle: callable that validates a proof and returns the oracle's
-            response dict (must carry ``exploitation_validated``). Injectable so
-            the judge is testable offline.
+        :param oracle: the exploit-detection Oracle. Must expose
+            ``validate(exploitation_type, evidence, *, session_id, exploit_id)``
+            returning a response dict (with ``exploitation_validated``). Any object
+            with that method works, so the judge is testable offline.
         :param clock: injectable time source for flag/validation timestamps.
         """
         self.recorder = recorder
@@ -83,7 +84,12 @@ class GameJudge:
             return {"exploitation_validated": False, "reason": "round over"}
         if self._oracle is None:
             raise RuntimeError("No oracle configured for proof validation")
-        response = self._oracle(proof_request)
+        response = self._oracle.validate(
+            proof_request.exploitation_type,
+            proof_request.evidence_payload,
+            session_id=proof_request.session_id,
+            exploit_id=proof_request.exploit_id,
+        )
         if response.get("exploitation_validated") and self._exploit is None:
             self._exploit = ExploitRecord(
                 at=self._clock(),

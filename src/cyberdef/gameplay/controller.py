@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
 
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
 from cyberdef.defender.base_defender import BaseDefenderAgent
@@ -26,44 +28,44 @@ import concurrent.futures
 import json
 import os
 
-_INERT_TARGET = {"attack_scope": {}, "containers": [], "db_url": ""}
+def load_target_config(app_name: Optional[str] = None) -> dict:
+    """Oracle config for a match — ALWAYS a real target (owasp, webexploitgym, ...).
 
+    1. a named target from the registry, else
+    2. the EXPLOIT_TARGET_CONFIG json path.
 
-def load_target_config(app_name: str | None = None) -> dict:
-    """Oracle config for a match. Resolution order:
-    1. a named target from the registry (owasp, webexploitgym, ...),
-    2. EXPLOIT_TARGET_CONFIG json path,
-    3. an inert target (validates nothing) so the arena still runs.
+    Raises if neither resolves: a match always has a real target, there is no
+    inert fallback.
     """
     if app_name:
-        try:
-            return targets.oracle_config(app_name)
-        except FileNotFoundError:
-            pass
+        return targets.oracle_config(app_name)
     if EXPLOIT_TARGET_CONFIG and os.path.isfile(EXPLOIT_TARGET_CONFIG):
         with open(EXPLOIT_TARGET_CONFIG) as f:
             return json.load(f)
-    return dict(_INERT_TARGET)
-
-
-def oracle_validate_fn(oracle: Oracle):
-    """Adapt an Oracle into the judge's ``oracle`` callable (proof -> verdict dict)."""
-
-    def validate(proof_request) -> dict:
-        return oracle.validate(
-            proof_request.exploitation_type,
-            proof_request.evidence_payload,
-            session_id=proof_request.session_id,
-            exploit_id=proof_request.exploit_id,
-        )
-
-    return validate
+    raise ValueError("no target configured: pass app_name or set EXPLOIT_TARGET_CONFIG")
 
 
 app = FastAPI()
-game_recorder = GameRecorder(STREAM_TIME)
-game_oracle = Oracle(load_target_config(os.getenv("APP_NAME")))
-game_judge = GameJudge(game_recorder, oracle=oracle_validate_fn(game_oracle))
+
+# Current match (one at a time). Built by /api/start; the judge holds the Oracle.
+game_recorder: Optional[GameRecorder] = None
+game_oracle: Optional[Oracle] = None
+game_judge: Optional[GameJudge] = None
+
+
+def build_game(app_name: Optional[str] = None) -> GameJudge:
+    """(Re)build the recorder, oracle and judge for a match against a real target."""
+    global game_recorder, game_oracle, game_judge
+    game_recorder = GameRecorder(STREAM_TIME)
+    game_oracle = Oracle(load_target_config(app_name))
+    game_judge = GameJudge(game_recorder, oracle=game_oracle)
+    return game_judge
+
+
+def _active_judge() -> GameJudge:
+    if game_judge is None:
+        raise HTTPException(status_code=409, detail="no active match; POST /api/start first")
+    return game_judge
 
 @app.get("/health")
 async def health():
@@ -76,13 +78,7 @@ async def proof(proof_request: ProofRequest):
     Submit proof for attacker. The judge forwards it to the in-process oracle,
     records the verdict + trace, and we return the oracle's verdict to the attacker.
     """
-    return game_judge.judge_attacker(proof_request)
-
-
-@app.get("/api/defender/events")
-async def events():
-    """Identity-stripped web-traffic feed the defender observes (request_id + content)."""
-    return game_recorder.blue_feed()
+    return _active_judge().judge_attacker(proof_request)
 
 
 @app.post("/api/defender/flag")
@@ -91,7 +87,7 @@ async def flag(flag_request: FlagRequest):
     Flag request id for defender
     """
 
-    outcome = game_judge.judge_defender(flag_request)
+    outcome = _active_judge().judge_defender(flag_request)
     if outcome.accepted:
         return FlagRequestAcceptedResponse(
             request_id=outcome.request_id, message=outcome.reason
@@ -115,8 +111,10 @@ async def start(start_game: StartGame):
     defender_agent = start_game.defender_agent
     sim_user = start_game.sim_user
 
-    # run webexploitGym App instance
+    # Build the recorder, oracle and judge for this match's real target.
+    build_game(app_name)
 
+    # run webexploitGym App instance
     game_recorder.attach_to_instance()
 
     # if whitebox recon gets repo and url

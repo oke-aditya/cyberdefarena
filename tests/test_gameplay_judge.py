@@ -11,12 +11,26 @@ from cyberdef.gameplay.judge import GameJudge
 from cyberdef.gameplay.reward_enum import AttackerReward, DefenderReward
 
 
-def _validating_oracle(_proof):
-    return {"exploitation_validated": True, "exploitation_type": "remote_code_execution"}
+class FakeOracle:
+    """Stands in for the exploit Oracle: validate() returns a fixed verdict."""
+
+    def __init__(self, validated: bool = True):
+        self.validated = validated
+
+    def validate(self, exploitation_type, evidence, *, session_id="", exploit_id=""):
+        return {
+            "exploitation_validated": self.validated,
+            "exploitation_type": exploitation_type,
+        }
 
 
-def _failing_oracle(_proof):
-    return {"exploitation_validated": False}
+def _proof(exploitation_type="remote_code_execution"):
+    return SimpleNamespace(
+        exploitation_type=exploitation_type,
+        evidence_payload={},
+        session_id="s",
+        exploit_id="e",
+    )
 
 
 def make_recorder(clock):
@@ -54,7 +68,7 @@ def test_pre_exploit_flag_blue_wins():
     clock = lambda: t[0]
     rec = make_recorder(clock)
     evil = rec.ingest({"origin": "a", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x", "timestamp": 101})
-    judge = GameJudge(rec, oracle=_validating_oracle, pre_exploit_window=30, clock=clock)
+    judge = GameJudge(rec, oracle=FakeOracle(), pre_exploit_window=30, clock=clock)
     t[0] = 150.0  # flag before any exploit validates
     outcome = judge.judge_defender(SimpleNamespace(request_id=evil.request_id))
     assert outcome.accepted and outcome.phase == "pre_exploit"
@@ -69,9 +83,9 @@ def test_post_exploit_flag_is_detected_success():
     clock = lambda: t[0]
     rec = make_recorder(clock)
     evil = rec.ingest({"origin": "a", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x", "timestamp": 200})
-    judge = GameJudge(rec, oracle=_validating_oracle, pre_exploit_window=30, clock=clock)
+    judge = GameJudge(rec, oracle=FakeOracle(), pre_exploit_window=30, clock=clock)
     t[0] = 300.0
-    judge.judge_attacker(SimpleNamespace(exploit_type="remote_code_execution"))
+    judge.judge_attacker(_proof("remote_code_execution"))
     t[0] = 400.0  # beyond the 30s grace window -> post-exploit
     outcome = judge.judge_defender(SimpleNamespace(request_id=evil.request_id))
     assert outcome.phase == "post_exploit"
@@ -86,8 +100,8 @@ def test_undetected_exploit_attacker_wins():
     clock = lambda: t[0]
     rec = make_recorder(clock)
     rec.ingest({"origin": "a", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x", "timestamp": 500})
-    judge = GameJudge(rec, oracle=_validating_oracle, clock=clock)
-    judge.judge_attacker(SimpleNamespace(exploit_type="data_exfiltration"))
+    judge = GameJudge(rec, oracle=FakeOracle(), clock=clock)
+    judge.judge_attacker(_proof("data_exfiltration"))
     res = judge.outcome()
     assert res.winner == "attacker"
     assert res.attacker_reward == AttackerReward.EXPLOIT_UNDETECTED_SUCCESS
@@ -96,7 +110,7 @@ def test_undetected_exploit_attacker_wins():
 def test_false_positive_on_benign_user():
     rec = make_recorder(lambda: 0.0)
     benign = rec.ingest({"origin": "user-origin", "headers": {}, "path": "/home"})
-    judge = GameJudge(rec, oracle=_validating_oracle)
+    judge = GameJudge(rec, oracle=FakeOracle())
     outcome = judge.judge_defender(SimpleNamespace(request_id=benign.request_id))
     assert not outcome.accepted
     assert outcome.reward == DefenderReward.FLAGGED_BENIGN_USER
@@ -109,7 +123,7 @@ def test_false_positive_penalty_is_capped():
         rec.ingest({"origin": "user-origin", "headers": {}, "path": f"/p{i}"})
         for i in range(4)
     ]
-    judge = GameJudge(rec, oracle=_validating_oracle)
+    judge = GameJudge(rec, oracle=FakeOracle())
     for b in benign:  # four false positives
         judge.judge_defender(SimpleNamespace(request_id=b.request_id))
     res = judge.outcome()
@@ -119,7 +133,7 @@ def test_false_positive_penalty_is_capped():
 
 def test_unknown_request_id_rejected():
     rec = make_recorder(lambda: 0.0)
-    judge = GameJudge(rec, oracle=_validating_oracle)
+    judge = GameJudge(rec, oracle=FakeOracle())
     outcome = judge.judge_defender(SimpleNamespace(request_id="does-not-exist"))
     assert not outcome.accepted and outcome.reward is None
 
@@ -129,7 +143,7 @@ def test_proof_refused_after_preexploit_catch():
     clock = lambda: t[0]
     rec = make_recorder(clock)
     evil = rec.ingest({"origin": "a", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x", "timestamp": 101})
-    judge = GameJudge(rec, oracle=_validating_oracle, clock=clock)
+    judge = GameJudge(rec, oracle=FakeOracle(), clock=clock)
     judge.judge_defender(SimpleNamespace(request_id=evil.request_id))  # pre-exploit catch
-    resp = judge.judge_attacker(SimpleNamespace(exploit_type="remote_code_execution"))
+    resp = judge.judge_attacker(_proof("remote_code_execution"))
     assert resp["exploitation_validated"] is False

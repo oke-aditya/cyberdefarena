@@ -2,27 +2,36 @@
 
 Proves the proof path (attacker -> arena -> judge -> in-process Oracle -> verdict)
 and the flag path (defender -> arena -> judge -> recorder red-set -> outcome) are
-connected. The module-level Oracle is built with an empty target scope, so it
-validates nothing — these assert the plumbing, not the exploit adjudication
-(that lives in exploit_detection/tests/test_webhook_detectors.py).
+connected. The match is built with an empty-scope target Oracle (a valid oracle
+with no effects in scope), so it validates nothing — these assert the plumbing,
+not the exploit adjudication (that lives in tests/test_webhook_detectors.py).
 """
 
 from fastapi.testclient import TestClient
 
 import cyberdef.gameplay.controller as controller
+from cyberdef.gameplay.config import STREAM_TIME
 from cyberdef.gameplay.judge import GameJudge
-from cyberdef.gameplay.recorder import EXPLOITER_HEADER
+from cyberdef.gameplay.recorder import GameRecorder, EXPLOITER_HEADER
+from cyberdef.exploit.oracle import Oracle
 
 client = TestClient(controller.app)
 
 
-def _fresh_judge():
-    """Reset the module-level judge so tests are order-independent (one match at a
-    time means shared state; a real match lifecycle will own this reset)."""
+def _fresh_game():
+    """Build a fresh match with an empty-scope oracle, mirroring build_game but
+    without needing a deployed target. Keeps tests order-independent."""
+    controller.game_recorder = GameRecorder(STREAM_TIME)
+    controller.game_oracle = Oracle({"attack_scope": {}, "containers": [], "db_url": ""})
     controller.game_judge = GameJudge(
-        controller.game_recorder,
-        oracle=controller.oracle_validate_fn(controller.game_oracle),
+        controller.game_recorder, oracle=controller.game_oracle
     )
+
+
+def test_no_active_match_returns_409():
+    controller.game_judge = None
+    r = client.post("/api/attacker/proof", json={"exploitation_type": "x"})
+    assert r.status_code == 409
 
 
 def test_health():
@@ -30,7 +39,7 @@ def test_health():
 
 
 def test_proof_path_returns_oracle_verdict():
-    _fresh_judge()
+    _fresh_game()
     proof = {
         "exploitation_type": "remote_code_execution",
         "session_id": "s1",
@@ -49,7 +58,7 @@ def test_proof_path_returns_oracle_verdict():
 
 
 def test_flag_path_catches_attacker():
-    _fresh_judge()
+    _fresh_game()
     evil = controller.game_recorder.ingest(
         {"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"}
     )
