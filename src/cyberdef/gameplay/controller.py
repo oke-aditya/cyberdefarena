@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException
 
 from cyberdef.benchmarks import targets
 from cyberdef.exploit.oracle import Oracle
-from cyberdef.gameplay.config import GAME_TIME, RECON_TIME, STREAM_TIME
+from cyberdef.gameplay.config import GAME_TIME, RECON_TIME
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.gameplay.models import *  # noqa: F401,F403  (request/response models)
 from cyberdef.gameplay.recorder import GameRecorder
@@ -50,7 +50,7 @@ def start(start_game: StartGame):
     global game_recorder, game_oracle, game_judge, _recon_until, _game_until
     target = targets.load_target(start_game.app_name)
 
-    game_recorder = GameRecorder(STREAM_TIME)
+    game_recorder = GameRecorder()
     game_oracle = Oracle(target["oracle"])
     game_judge = GameJudge()
 
@@ -109,14 +109,7 @@ def flag(flag_request: FlagRequest):
     """Blue flags a request_id; the judge scores it against the looked-up record."""
     if game_judge is None:
         raise HTTPException(status_code=409, detail=_NO_MATCH)
-    outcome = game_judge.score_flag(game_recorder.get(flag_request.request_id))
-    if outcome.accepted:
-        return FlagRequestAcceptedResponse(
-            request_id=outcome.request_id, message=outcome.reason
-        )
-    return FlagRequestRejectedResponse(
-        request_id=outcome.request_id or "", message=outcome.reason
-    )
+    return game_judge.score_flag(game_recorder.get(flag_request.request_id))
 
 
 @app.get("/api/outcome")

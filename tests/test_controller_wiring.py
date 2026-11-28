@@ -12,7 +12,6 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 import cyberdef.gameplay.controller as controller
-from cyberdef.gameplay.config import STREAM_TIME
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.gameplay.recorder import GameRecorder, EXPLOITER_HEADER
 from cyberdef.exploit.oracle import Oracle
@@ -27,10 +26,9 @@ _EMPTY_TARGET = {
 
 def _fresh_game(recon_over=True):
     """Compose the three peers directly (no deployed target / pump needed)."""
-    controller.game_recorder = GameRecorder(STREAM_TIME)
+    controller.game_recorder = GameRecorder()
     controller.game_oracle = Oracle(_EMPTY_TARGET["oracle"])
     controller.game_judge = GameJudge()
-    controller._pump = None
     now = time.monotonic()
     controller._recon_until = now - 1 if recon_over else now + 9999
     controller._game_until = now + 9999

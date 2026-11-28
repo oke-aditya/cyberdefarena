@@ -72,7 +72,6 @@ def _lower_headers(headers: dict[str, Any]) -> dict[str, Any]:
 class GameRecorder:
     def __init__(
         self,
-        stream_time: int,
         *,
         origin_actor_map: Optional[dict[str, str]] = None,
         attacker_actor: str = "attacker",
@@ -85,7 +84,6 @@ class GameRecorder:
             ``exploiter`` header.
         :param clock: fallback timestamp source when a log entry carries none.
         """
-        self.stream_time = stream_time
         self._origin_actor = dict(origin_actor_map or {})
         self._attacker_actor = attacker_actor
         self._clock = clock

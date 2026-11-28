@@ -10,7 +10,7 @@ _VALIDATED = {"exploitation_validated": True, "exploitation_type": "remote_code_
 
 
 def make_recorder(clock):
-    return GameRecorder(5, origin_actor_map={"user-origin": "sim_user_1"}, clock=clock)
+    return GameRecorder(origin_actor_map={"user-origin": "sim_user_1"}, clock=clock)
 
 
 # ---- recorder: attribution + feed -------------------------------------------------
