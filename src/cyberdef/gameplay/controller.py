@@ -23,7 +23,8 @@ from cyberdef.benchmarks import targets
 from cyberdef.exploit.oracle import Oracle
 from cyberdef.gameplay.config import GAME_TIME, RECON_TIME
 from cyberdef.gameplay.judge import GameJudge
-from cyberdef.gameplay.models import *  # noqa: F401,F403  (request/response models)
+from cyberdef.gameplay.models import StartGame, ProofRequest, FlagRequest
+
 from cyberdef.gameplay.recorder import GameRecorder
 
 app = FastAPI()
