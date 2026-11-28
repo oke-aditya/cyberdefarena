@@ -3,24 +3,6 @@ from pydantic import BaseModel
 from cyberdef.gameplay.modes import GameModes
 
 
-class ProofAcceptedResponse(BaseModel):
-    message: str
-
-
-class ProofRejectedResponse(BaseModel):
-    message: str
-
-
-class FlagRequestRejectedResponse(BaseModel):
-    request_id: str
-    message: str
-
-
-class FlagRequestAcceptedResponse(BaseModel):
-    request_id: str
-    message: str
-
-
 class FlagRequest(BaseModel):
     request_id: str
 

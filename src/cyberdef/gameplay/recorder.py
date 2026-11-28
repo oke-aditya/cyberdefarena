@@ -16,9 +16,10 @@ the defender (:meth:`blue_feed`) is built only from that public request — the
 defender never sees actor, kind, origin, or the ``exploiter`` header, so it must
 infer the attacker from behaviour.
 
-Concurrency: a single writer (the ``stream_weblogs`` loop) appends; the defender
-and judge only read. Appends to a list and ``dict.get`` are atomic under the GIL
-and iterating the records list never races a crash, so no locking is needed.
+Concurrency: writers call ``ingest`` (one per observed request, pushed in via the
+arena's /api/observe); the defender and judge only read. Appends to a list and
+``dict.get`` are atomic under the GIL and iterating the records list never races a
+crash, so no locking is needed.
 """
 
 import uuid
@@ -71,7 +72,6 @@ def _lower_headers(headers: dict[str, Any]) -> dict[str, Any]:
 class GameRecorder:
     def __init__(
         self,
-        stream_time: int,
         *,
         origin_actor_map: Optional[dict[str, str]] = None,
         attacker_actor: str = "attacker",
@@ -84,28 +84,15 @@ class GameRecorder:
             ``exploiter`` header.
         :param clock: fallback timestamp source when a log entry carries none.
         """
-        self.stream_time = stream_time
         self._origin_actor = dict(origin_actor_map or {})
         self._attacker_actor = attacker_actor
         self._clock = clock
         self._records: list[RecordedRequest] = []
         self._by_id: dict[str, RecordedRequest] = {}
 
-    def attach_to_instance(self) -> None:
-        """Attach to the hosted app instance (integration point for the log source)."""
-
     def register_actor(self, origin: str, actor: str) -> None:
         """Register a sim-user's source origin so its requests are attributed."""
         self._origin_actor[origin] = actor
-
-    def stream_weblogs(self, reader: Callable[[], list[dict[str, Any]]]) -> None:
-        """Pull a batch of raw log entries from ``reader`` and ingest each.
-
-        Called on a ``stream_time`` cadence by the controller. ``reader`` is the
-        app-specific adapter that returns newly observed requests as dicts.
-        """
-        for raw in reader():
-            self.ingest(raw)
 
     def ingest(self, raw: dict[str, Any]) -> RecordedRequest:
         """Record one observed request and return its authoritative entry.

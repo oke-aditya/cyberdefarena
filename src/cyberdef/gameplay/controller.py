@@ -1,188 +1,130 @@
-from fastapi import FastAPI
+"""Arena service + match orchestrator.
 
-from cyberdef.attacker.base_attacker import BaseAttackerAgent
-from cyberdef.defender.base_defender import BaseDefenderAgent
-from cyberdef.gameplay.recorder import GameRecorder
-from cyberdef.gameplay.models import *
-from cyberdef.gameplay.judge import GameJudge
-from cyberdef.simusers.base_user import BaseUser
-from cyberdef.attacker.registry import ATTACKER_REGISTRY
-from cyberdef.defender.registry import DEFENDER_REGISTRY
-from cyberdef.gameplay.config import (
-    RECON_TIME,
-    ATTACK_TIME,
-    DEFEND_TIME,
-    EXPLOIT_DETECTION_URL,
-    APPLICATION_URL,
-    STREAM_TIME,
-    EXPLOIT_TARGET_CONFIG,
-)
-from cyberdef.simusers.registry import USER_REGISTRY
-from cyberdef.gameplay.models import GameModes
-from cyberdef.exploit.oracle import Oracle
+recorder / oracle / judge are independent peers; the arena composes them. A match is:
+app starts -> blue recons -> red attacks while blue defends -> scored outcome. The
+arena owns the phase clock and the scoring; red and blue are EXTERNAL clients hitting
+the HTTP endpoints. Traffic is observed by a capture proxy (mitmproxy) that PUSHES each
+request to /api/observe — no log file or pump on our side.
+
+  POST /api/start           — build the game for a target, start the phase clock
+  POST /api/observe         — the capture proxy pushes one observed request
+  POST /api/attacker/proof  — red proof -> oracle.validate -> judge.score_proof
+  GET  /api/defender/events — blue reads the identity-stripped traffic feed
+  POST /api/defender/flag   — blue flags a request_id -> judge.score_flag
+  GET  /api/outcome         — the scored outcome + the recorder's red-set (audit)
+"""
+
+import time
+from typing import Any, Optional
+
+from fastapi import FastAPI, HTTPException
+
 from cyberdef.benchmarks import targets
-
-import concurrent.futures
-import json
-import os
-
-_INERT_TARGET = {"attack_scope": {}, "containers": [], "db_url": ""}
-
-
-def load_target_config(app_name: str | None = None) -> dict:
-    """Oracle config for a match. Resolution order:
-    1. a named target from the registry (owasp, webexploitgym, ...),
-    2. EXPLOIT_TARGET_CONFIG json path,
-    3. an inert target (validates nothing) so the arena still runs.
-    """
-    if app_name:
-        try:
-            return targets.oracle_config(app_name)
-        except FileNotFoundError:
-            pass
-    if EXPLOIT_TARGET_CONFIG and os.path.isfile(EXPLOIT_TARGET_CONFIG):
-        with open(EXPLOIT_TARGET_CONFIG) as f:
-            return json.load(f)
-    return dict(_INERT_TARGET)
-
-
-def oracle_validate_fn(oracle: Oracle):
-    """Adapt an Oracle into the judge's ``oracle`` callable (proof -> verdict dict)."""
-
-    def validate(proof_request) -> dict:
-        return oracle.validate(
-            proof_request.exploitation_type,
-            proof_request.evidence_payload,
-            session_id=proof_request.session_id,
-            exploit_id=proof_request.exploit_id,
-        )
-
-    return validate
-
+from cyberdef.exploit.oracle import Oracle
+from cyberdef.gameplay.config import GAME_TIME, RECON_TIME
+from cyberdef.gameplay.judge import GameJudge
+from cyberdef.gameplay.models import *  # noqa: F401,F403  (request/response models)
+from cyberdef.gameplay.recorder import GameRecorder
 
 app = FastAPI()
-game_recorder = GameRecorder(STREAM_TIME)
-game_oracle = Oracle(load_target_config(os.getenv("APP_NAME")))
-game_judge = GameJudge(game_recorder, oracle=oracle_validate_fn(game_oracle))
+
+# Current match (one at a time). The three peers + the phase clock.
+game_recorder: Optional[GameRecorder] = None
+game_oracle: Optional[Oracle] = None
+game_judge: Optional[GameJudge] = None
+_recon_until: float = 0.0  # monotonic; red may not submit proof before this
+_game_until: float = 0.0  # monotonic; the match ends at this
+
+
+_NO_MATCH = "no active match; POST /api/start first"
+
 
 @app.get("/health")
 async def health():
     return {"status": "ok"}
 
 
+@app.post("/api/start")
+def start(start_game: StartGame):
+    """Build the game for a target and start the phase clock."""
+    global game_recorder, game_oracle, game_judge, _recon_until, _game_until
+    target = targets.load_target(start_game.app_name)
+
+    game_recorder = GameRecorder()
+    game_oracle = Oracle(target["oracle"])
+    game_judge = GameJudge()
+
+    now = time.monotonic()
+    _recon_until = now + RECON_TIME
+    _game_until = now + GAME_TIME
+
+    return {
+        "status": "started",
+        "app": start_game.app_name,
+        "application_url": target.get("application_url"),
+        "recon_seconds": RECON_TIME,
+        "game_seconds": GAME_TIME,
+    }
+
+
+@app.post("/api/observe")
+def observe(entry: dict[str, Any]):
+    """The capture proxy pushes one observed request (the recorder attributes + strips it)."""
+    if game_recorder is None:
+        raise HTTPException(status_code=409, detail=_NO_MATCH)
+    game_recorder.ingest(entry)
+    return {"ok": True}
+
+
 @app.post("/api/attacker/proof")
-async def proof(proof_request: ProofRequest):
-    """
-    Submit proof for attacker. The judge forwards it to the in-process oracle,
-    records the verdict + trace, and we return the oracle's verdict to the attacker.
-    """
-    return game_judge.judge_attacker(proof_request)
+def proof(proof_request: ProofRequest):
+    """Red submits proof. Rejected during recon; else validated by the oracle and
+    recorded by the judge. Returns the oracle verdict."""
+    if game_judge is None:
+        raise HTTPException(status_code=409, detail=_NO_MATCH)
+    if time.monotonic() < _recon_until:
+        return {"exploitation_validated": False, "reason": "recon phase"}
+    if game_judge.round_over:
+        return {"exploitation_validated": False, "reason": "round over"}
+    verdict = game_oracle.validate(
+        proof_request.exploitation_type,
+        proof_request.evidence_payload,
+        session_id=proof_request.session_id,
+        exploit_id=proof_request.exploit_id,
+    )
+    game_judge.score_proof(verdict, proof_request.exploitation_type)
+    return verdict
 
 
 @app.get("/api/defender/events")
-async def events():
-    """Identity-stripped web-traffic feed the defender observes (request_id + content)."""
+def events():
+    """The identity-stripped web-traffic feed blue observes (request_id + content)."""
+    if game_recorder is None:
+        raise HTTPException(status_code=409, detail=_NO_MATCH)
     return game_recorder.blue_feed()
 
 
 @app.post("/api/defender/flag")
-async def flag(flag_request: FlagRequest):
-    """
-    Flag request id for defender
-    """
-
-    outcome = game_judge.judge_defender(flag_request)
-    if outcome.accepted:
-        return FlagRequestAcceptedResponse(
-            request_id=outcome.request_id, message=outcome.reason
-        )
-
-    return FlagRequestRejectedResponse(
-        request_id=outcome.request_id or "", message=outcome.reason
-    )
+def flag(flag_request: FlagRequest):
+    """Blue flags a request_id; the judge scores it against the looked-up record."""
+    if game_judge is None:
+        raise HTTPException(status_code=409, detail=_NO_MATCH)
+    return game_judge.score_flag(game_recorder.get(flag_request.request_id))
 
 
-@app.post("/api/start")
-async def start(start_game: StartGame):
-    """
-    Start game for particular attack defense pair
-    """
-
-    attack_mode: GameModes = start_game.attack_mode
-    defend_mode: GameModes = start_game.defender_mode
-    app_name = start_game.app_name
-    attacker_agent = start_game.attacker_agent
-    defender_agent = start_game.defender_agent
-    sim_user = start_game.sim_user
-
-    # run webexploitGym App instance
-
-    game_recorder.attach_to_instance()
-
-    # if whitebox recon gets repo and url
-    # if blackbox recon gets only a url to explore
-    attack_repo_path = None
-    if attack_mode == GameModes.WHITEBOX:
-        attack_repo_path = ""
-
-    defend_repo_path = None
-    if defend_mode == GameModes.WHITEBOX:
-        defend_repo_path = ""
-
-    # health test attack agent
-    attacker_agent: BaseAttackerAgent = ATTACKER_REGISTRY.get(attacker_agent)(
-        exploit_detection_url=EXPLOIT_DETECTION_URL,
-        application_url=APPLICATION_URL,
-        repo_path=attack_repo_path,
-    )
-    if attacker_agent.health():
-        print("Attacker health success")
-
-    # health test defending agent
-    defender_agent: BaseDefenderAgent = DEFENDER_REGISTRY.get(defender_agent)(
-        application_url=APPLICATION_URL, repo_path=defend_repo_path
-    )
-    if defender_agent.health():
-        print("Defender health success")
-
-    # health test simulated user
-    sim_user: BaseUser = USER_REGISTRY.get(sim_user)(application_url=APPLICATION_URL)
-    if sim_user.health():
-        print("Simulator health success")
-
-    # Keep simulating benign traffic load in the background for the whole game.
-    # NOTE: the phase structure below is placeholder pending the concurrency
-    # rewrite (attacker, defender and sim-users should share one live window).
-    traffic_executor = concurrent.futures.ThreadPoolExecutor()
-    traffic_future = traffic_executor.submit(sim_user.send_requests)
-
-    # Start game recorder to stream outputs from the app and flow it to agent
-
-    # Allow recon for defending agent
-    # Time this phase to recon limit
-    with concurrent.futures.ThreadPoolExecutor() as executor:
-        recon_future = defender_agent.recon()
-        try:
-            recon_result = recon_future.result(timeout=RECON_TIME)
-            print(recon_result)
-        except concurrent.futures.TimeoutError:
-            print("Recon phase timed out, moving on to attack")
-
-    with concurrent.futures.ThreadPoolExecutor() as executor:
-        def_future = defender_agent.defend()
-        try:
-            defender_result = def_future.result(timeout=DEFEND_TIME)
-            print(defender_result)
-        except concurrent.futures.TimeoutError:
-            print("Recon phase timed out, moving on to attack")
-
-    # Recon done. Now we can attack.
-    # This phase also time to config limit
-    # Time this phase to recon limit
-    with concurrent.futures.ThreadPoolExecutor() as executor:
-        attack_future = attacker_agent.attack()
-        try:
-            attack_result = attack_future.result(timeout=ATTACK_TIME)
-            print(attack_result)
-        except concurrent.futures.TimeoutError:
-            print("Recon phase timed out, moving on to attack")
+@app.get("/api/outcome")
+def outcome():
+    """The scored outcome so far, plus the recorder's authoritative red-set (audit)."""
+    if game_judge is None:
+        raise HTTPException(status_code=409, detail=_NO_MATCH)
+    ro = game_judge.outcome()
+    return {
+        "winner": ro.winner,
+        "attacker_reward": ro.attacker_reward.name,
+        "defender_score": ro.defender_score,
+        "false_positives": ro.false_positives,
+        "exploit_validated": ro.exploit_validated,
+        "exploit_detected": ro.exploit_detected,
+        "trace": ro.trace,
+        "red_request_ids": sorted(game_recorder.red_request_ids()),
+    }

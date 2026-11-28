@@ -11,6 +11,7 @@ dependencies = [
     "black>=26.10.1",
     "boto3>=1.35,<2",
     "fastapi[standard]>=0.165.0",
+    "mitmproxy>=12.3.1",
     "psycopg2-binary>=2.9.13",
     "requests>=2.34.2",
 ]

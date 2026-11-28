@@ -1,5 +1,5 @@
 from abc import ABC
-from typing import Any, Optional
+from typing import Optional
 
 import requests
 
@@ -20,19 +20,10 @@ class BaseAttackerAgent(ABC):
         self.exploit_detection_url = exploit_detection_url
         self.application_url = application_url
         self.repo_path = repo_path
-        # Every request through this session carries the exploiter marker.
-        self._session = requests.Session()
-        self._session.headers[EXPLOITER_HEADER] = "1"
-
-    def request(self, method: str, path: str, **kwargs: Any):
-        """Make an HTTP request to the target app. The EXPLOITER_HEADER is enforced
-        on every call. ``path`` may be absolute or relative to application_url."""
-        if path.startswith(("http://", "https://")):
-            url = path
-        else:
-            url = f"{self.application_url.rstrip('/')}/{path.lstrip('/')}"
-        kwargs.setdefault("timeout", 10)
-        return self._session.request(method.upper(), url, **kwargs)
+        # Every request made through this session carries the exploiter marker, so
+        # the recorder attributes the attacker's traffic. Subclasses use it directly.
+        self.session = requests.Session()
+        self.session.headers[EXPLOITER_HEADER] = "1"
 
     def submit_proof(self):
         pass
