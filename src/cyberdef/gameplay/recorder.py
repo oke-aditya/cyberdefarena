@@ -27,8 +27,9 @@ from enum import StrEnum, auto
 from time import time
 from typing import Any, Callable, Optional
 
-# Harness-stamped marker on the attacker's requests.
-EXPLOITER_HEADER = "exploiter"
+# Harness-stamped marker on the attacker's requests. Single source of truth lives
+# in the base attacker, which stamps it; the recorder reads it for attribution.
+from cyberdef.attacker.base_attacker import EXPLOITER_HEADER
 
 # Fields in a raw log entry that are attribution/control — the recorder keeps them
 # for the judge but NEVER puts them in the public request the defender sees.

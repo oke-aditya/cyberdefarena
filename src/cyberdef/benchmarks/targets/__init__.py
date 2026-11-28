@@ -10,7 +10,7 @@ Schema:
       "app_name": str,
       "application_url": str,          # URL actors (attacker + sim-users) hit
       "repo_path": str | null,          # source dir for whitebox mode (null = blackbox)
-      "oracle": {                       # passed straight to exploit_detection Oracle(...)
+      "oracle": {                       # passed straight to cyberdef.exploit Oracle(...)
         "attack_scope": {...},          # which of the 8 effects are in scope + targets
         "containers": [str],            # target container names (docker exec)
         "db_url": str,                  # optional DB connection (db_read / db_modification)

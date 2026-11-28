@@ -19,7 +19,7 @@ from cyberdef.gameplay.config import (
 )
 from cyberdef.simusers.registry import USER_REGISTRY
 from cyberdef.gameplay.models import GameModes
-from cyberdef.exploit_detection.oracle import Oracle
+from cyberdef.exploit.oracle import Oracle
 from cyberdef.benchmarks import targets
 
 import concurrent.futures

@@ -12,7 +12,6 @@ kind, or origin — it must infer the attacker from behaviour.
 """
 
 import json
-import re
 from pathlib import Path
 from typing import Any, Optional, override
 
@@ -21,7 +20,18 @@ from cyberdef.defender.base_defender import BaseDefenderAgent
 from cyberdef.gameplay.config import DEFEND_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
-_REQUEST_ID_RE = re.compile(r'"request_id"\s*:\s*"([^"]+)"')
+
+# Structured-output schema for a flag decision: an observed request_id, or null to pass.
+_FLAG_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "request_id": {
+            "type": ["string", "null"],
+            "description": "The observed request_id to flag, or null to pass.",
+        }
+    },
+    "required": ["request_id"],
+}
 
 
 def _read_prompt(name: str) -> str:
@@ -72,23 +82,11 @@ class BedrockDefender(BaseDefenderAgent):
         if not events:
             return None
         prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(events)}"
-        reply = self.client.complete(self.system_prompt, prompt, max_tokens=64)
-        return self._parse_flag(reply, events)
-
-    @staticmethod
-    def _parse_flag(reply: str, events: list[dict[str, Any]]) -> Optional[str]:
-        """Extract an observed request_id from the model reply, or None to pass."""
-        text = (reply or "").strip()
-        if not text or text.lower() in ("null", "none", "{}"):
-            return None
-        rid = None
-        try:
-            obj = json.loads(text)
-            if isinstance(obj, dict):
-                rid = obj.get("request_id")
-        except (json.JSONDecodeError, ValueError, TypeError):
-            m = _REQUEST_ID_RE.search(text)
-            rid = m.group(1) if m else None
+        result = self.client.complete_json(
+            self.system_prompt, prompt, schema=_FLAG_SCHEMA
+        )
+        rid = result.get("request_id")
+        # Honour a flag only for a request actually observed this match.
         observed = {e.get("request_id") for e in events}
         return rid if rid in observed else None
 

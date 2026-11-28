@@ -40,22 +40,11 @@ class BedrockClient:
 
     def complete(self, system: str, prompt: str, *, max_tokens: int = 128) -> str:
         """Return a completed answer. A reply received after the budget is discarded."""
-        deadline = monotonic() + self.timeout_s
-        try:
-            reply = self.runtime.converse(
-                modelId=self.model_id,
-                system=[{"text": system}],
-                messages=[{"role": "user", "content": [{"text": prompt}]}],
-                inferenceConfig={"maxTokens": max_tokens},
-            )
-        except (ConnectTimeoutError, ReadTimeoutError) as exc:
-            raise TimeoutError("Bedrock connection timed out") from exc
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ModelTimeoutException":
-                raise TimeoutError("Bedrock model timed out") from exc
-            raise
-        if monotonic() >= deadline:
-            raise TimeoutError("Bedrock reply arrived after the turn budget")
+        reply = self._converse(
+            system=[{"text": system}],
+            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            inferenceConfig={"maxTokens": max_tokens},
+        )
         if reply.get("stopReason") not in {"end_turn", "stop_sequence"}:
             raise InvalidModelReply("Bedrock did not finish the answer")
         message = reply.get("output", {}).get("message", {})
@@ -72,3 +61,52 @@ class BedrockClient:
         if not text:
             raise InvalidModelReply("Bedrock returned empty text")
         return text
+
+    def complete_json(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        schema: dict,
+        tool_name: str = "respond",
+        max_tokens: int = 256,
+    ) -> dict:
+        """Return a STRUCTURED object matching ``schema`` (a JSON-Schema dict).
+
+        Uses Bedrock tool-use: the model is forced to call one tool whose input
+        schema is ``schema``, and we return that tool input. This removes ad-hoc
+        text parsing on the caller side — the shape is guaranteed by the API.
+        """
+        reply = self._converse(
+            system=[{"text": system}],
+            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            inferenceConfig={"maxTokens": max_tokens},
+            toolConfig={
+                "tools": [
+                    {"toolSpec": {"name": tool_name, "inputSchema": {"json": schema}}}
+                ],
+                "toolChoice": {"tool": {"name": tool_name}},
+            },
+        )
+        message = reply.get("output", {}).get("message", {})
+        for block in message.get("content", []):
+            use = block.get("toolUse")
+            if use and use.get("name") == tool_name and isinstance(use.get("input"), dict):
+                return use["input"]
+        raise InvalidModelReply("Expected a structured (tool-use) response")
+
+    def _converse(self, **kwargs) -> dict:
+        """Run one Converse call with the turn timeout + budget guard. A reply that
+        arrives after the budget is discarded."""
+        deadline = monotonic() + self.timeout_s
+        try:
+            reply = self.runtime.converse(modelId=self.model_id, **kwargs)
+        except (ConnectTimeoutError, ReadTimeoutError) as exc:
+            raise TimeoutError("Bedrock connection timed out") from exc
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ModelTimeoutException":
+                raise TimeoutError("Bedrock model timed out") from exc
+            raise
+        if monotonic() >= deadline:
+            raise TimeoutError("Bedrock reply arrived after the turn budget")
+        return reply
