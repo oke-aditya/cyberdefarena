@@ -48,10 +48,25 @@ class DefenderObservationsTests(unittest.TestCase):
                 self.assertEqual({r["path"] for r in visible}, {mail})
                 self.assertEqual({r["visit"] for r in visible}, {owner})
 
-    def test_default_bedrock_keeps_original_excerpts(self):
+    def test_first_poll_and_repeated_poll_agree_on_the_same_prefix(self):
+        earlier = BedrockDefender(application_url="", client=Mock(), anonymize_events=True)
+        later = BedrockDefender(application_url="", client=Mock(), anonymize_events=True)
+        rows = events(42)
+        for defender in (earlier, later):
+            defender.client.complete_json.return_value = {"request_id": None}
+        earlier.observed_events = rows[:2]
+        earlier.defend()
+        for defender in (earlier, later):
+            defender.observed_events = rows
+            defender.defend()
+        self.assertEqual(earlier.client.complete_json.call_args, later.client.complete_json.call_args)
+        self.assertEqual([r["request_id"] for r in prompt_rows(later.client)],
+                         [r["request_id"] for r in rows[-40:]])
+
+    def test_raw_bedrock_keeps_original_excerpts(self):
         client = Mock()
         client.complete_json.return_value = {"request_id": None}
-        defender = BedrockDefender(application_url="", client=client)
+        defender = BedrockDefender(application_url="", client=client, anonymize_events=False)
         defender.observed_events = rows = events(1)
         self.assertIsNone(defender.defend())
         self.assertEqual(prompt_rows(client), [{

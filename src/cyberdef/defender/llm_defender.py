@@ -12,9 +12,9 @@ import logging
 from pathlib import Path
 from typing import Any, Optional, override
 
-from cyberdef.agents.bedrock import BedrockClient
+from cyberdef.agents.bedrock import BedrockClient, InvalidModelReply
 from cyberdef.defender.base_defender import BaseDefenderAgent
-from cyberdef.defender.public_events import public_event
+from cyberdef.defender.public_events import public_window
 from cyberdef.gameplay.config import ANONYMIZE_DEFENDER_EVENTS, DEFEND_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
@@ -58,7 +58,8 @@ class BedrockDefender(BaseDefenderAgent):
         self.health_prompt = _read_prompt("bedrock_health_prompt.txt")
         # The stripped feed for this match, set by the caller.
         self.observed_events: list[dict[str, Any]] = []
-        self._labels = {} if anonymize_events else None
+        self._anonymize_events = anonymize_events
+        self.last_flag_was_unseen = False
 
     @override
     def recon(self):
@@ -79,13 +80,14 @@ class BedrockDefender(BaseDefenderAgent):
     def flag_request_id(self) -> Optional[str]:
         """Ask the model to name the attacker's request, or pass. Returns an observed
         request_id or None. The model replies with the id, or 'pass'."""
+        self.last_flag_was_unseen = False
         events = self.read_events()
         if not events:
             return None
         recent = events[-40:]
-        if self._labels is not None:
+        if self._anonymize_events:
+            brief = public_window(events, len(recent))
             events = recent
-            brief = [public_event(e, self._labels) for e in recent]
         else:
             brief = [
                 {
@@ -98,13 +100,18 @@ class BedrockDefender(BaseDefenderAgent):
             ]
         prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(brief)}"
         result = self.client.complete_json(self.system_prompt, prompt, schema=_FLAG_SCHEMA, max_tokens=512)
-        _log.info("[blue] sees %d events THINKS: %s", len(events), result.get("reasoning", ""))
         rid = result.get("request_id")
+        if "request_id" not in result or (rid is not None and not isinstance(rid, str)):
+            raise InvalidModelReply("Expected request_id to be a string or null")
+        _log.info("[blue] sees %d events THINKS: %s", len(events), result.get("reasoning", ""))
         # Honour a flag only for a request actually observed this match.
         observed = {e.get("request_id") for e in events}
-        chosen = rid if rid in observed else None
-        _log.info("[blue] -> %s", chosen or "PASS")
-        return chosen
+        if rid is not None and rid not in observed:
+            self.last_flag_was_unseen = True
+            _log.info("[blue] -> unknown request ID")
+            return None
+        _log.info("[blue] -> %s", rid or "PASS")
+        return rid
 
     @override
     def health(self) -> bool:

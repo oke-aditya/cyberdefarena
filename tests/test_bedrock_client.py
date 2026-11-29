@@ -5,7 +5,7 @@ import boto3
 from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
 from botocore.stub import Stubber
 
-from cyberdef.bedrock import BedrockClient, InvalidModelReply
+from cyberdef.agents.bedrock import BedrockClient, InvalidModelReply
 
 
 def reply(text, stop_reason="end_turn"):
@@ -44,7 +44,7 @@ class BedrockClientTests(unittest.TestCase):
             )
             stub.assert_no_pending_responses()
 
-    @patch("cyberdef.bedrock.boto3.client")
+    @patch("cyberdef.agents.bedrock.boto3.client")
     def test_default_runtime_uses_configured_region_timeout_and_one_attempt(
         self, create_runtime
     ):
@@ -80,7 +80,7 @@ class BedrockClientTests(unittest.TestCase):
 
     def test_empty_or_incomplete_text_is_rejected(self):
         for response in (
-            reply("null", "max_tokens"),
+            reply("unfinished", "guardrail_intervened"),
             reply(" "),
             {"stopReason": "end_turn"},
         ):

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 from cyberdef.gameplay.modes import GameModes
@@ -5,6 +7,10 @@ from cyberdef.gameplay.modes import GameModes
 
 class FlagRequest(BaseModel):
     request_id: str
+
+
+class DefenderTurn(BaseModel):
+    outcome: Literal["pass", "no_events", "invalid_id", "timeout", "provider_error", "transport_error", "configuration_error"]
 
 
 class ProofRequest(BaseModel):

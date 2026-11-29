@@ -1,4 +1,14 @@
+from collections import deque
 from http import HTTPMethod
+
+
+def public_window(events: list[dict], limit: int) -> list[dict]:
+    """Assign labels in recording order and keep only the latest visible rows."""
+    labels = {}
+    window = deque(maxlen=limit)
+    for event in events:
+        window.append(public_event(event, labels))
+    return list(window)
 
 
 def public_event(event: dict, labels: dict) -> dict:

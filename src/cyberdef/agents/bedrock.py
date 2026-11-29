@@ -79,6 +79,8 @@ class BedrockClient:
                 "toolChoice": {"tool": {"name": tool_name}},
             },
         )
+        if reply.get("stopReason") == "max_tokens":
+            raise InvalidModelReply("Bedrock truncated the structured reply")
         message = reply.get("output", {}).get("message", {})
         for block in message.get("content", []):
             use = block.get("toolUse")

@@ -7,6 +7,7 @@ no effects) so these assert plumbing, not adjudication.
 """
 
 import time
+import json
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -56,12 +57,43 @@ def test_start_builds_the_peers():
     assert controller.game_judge is not None
 
 
+def test_start_logs_selected_models_and_outcome_keeps_them(tmp_path, monkeypatch):
+    from cyberdef.gameplay import config
+
+    monkeypatch.setattr(config, "ATTACK_MODEL_ID", "red-bedrock-fixture")
+    monkeypatch.setattr(config, "CLI_DEFENDER_MODEL", "blue-cli-fixture")
+    monkeypatch.setattr(config, "DEFEND_MODEL_ID", "unused-bedrock-fixture")
+    monkeypatch.setattr(controller, "_RUNS_DIR", tmp_path)
+    monkeypatch.setattr(controller.targets, "load_target", lambda name: _EMPTY_TARGET)
+    payload = dict(attack_mode="blackbox", defender_mode="blackbox", app_name="demo",
+                   sim_user="FUZZY_USER", attacker_agent="LLM_ATTACKER", defender_agent="CLI_DEFENDER")
+    assert client.post("/api/start", json=payload).status_code == 200
+    agents = client.get("/api/outcome").json()["configured_agents"]
+    assert agents == {
+        "attacker": {"strategy": "LLM_ATTACKER", "provider": "bedrock", "model": "red-bedrock-fixture"},
+        "defender": {"strategy": "CLI_DEFENDER", "provider": "openai", "model": "blue-cli-fixture"},
+    }
+    header = next(tmp_path.glob("*.log")).read_text().splitlines()[0]
+    assert json.loads(header.split("configured_agents=", 1)[1]) == agents
+    assert client.post("/api/start", json={**payload, "defender_agent": "RANDOM_DEFENDER"}).status_code == 200
+    assert client.get("/api/outcome").json()["configured_agents"]["defender"]["model"] is None
+
+
 def test_proof_rejected_during_recon():
     _fresh_game(recon_over=False)
     r = client.post("/api/attacker/proof", json={
         "exploitation_type": "remote_code_execution", "evidence_payload": {},
     })
     assert r.json() == {"exploitation_validated": False, "reason": "recon phase"}
+
+
+def test_expired_submission_never_reaches_verifier(monkeypatch):
+    _fresh_game()
+    monkeypatch.setattr(controller, "_game_until", time.monotonic() - 1)
+    with mock.patch.object(controller.game_oracle, "validate") as verify:
+        response = client.post("/api/attacker/proof", json={"exploitation_type": "fixture"})
+    assert response.json() == {"exploitation_validated": False, "reason": "match deadline reached"}
+    verify.assert_not_called()
 
 
 def test_proof_path_validates_via_oracle():

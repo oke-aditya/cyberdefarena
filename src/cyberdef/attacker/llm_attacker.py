@@ -20,6 +20,7 @@ from typing import Any, Optional, override
 from cyberdef.agents.bedrock import BedrockClient
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
 from cyberdef.attacker.proof_submitter import ProofSubmitter
+from cyberdef.attacker.scope import read_repo_file, target_url
 from cyberdef.gameplay.config import ATTACK_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
@@ -63,6 +64,8 @@ def _read_prompt(name: str) -> str:
 
 
 class BedrockAttacker(BaseAttackerAgent):
+    proof_session_id = "bedrock_attacker"
+
     def __init__(
         self,
         *,
@@ -76,6 +79,7 @@ class BedrockAttacker(BaseAttackerAgent):
             exploit_detection_url=exploit_detection_url,
             application_url=application_url,
         )
+        self.session.trust_env = False
         self.client = client or BedrockClient(model_id=ATTACK_MODEL_ID)
         self.system_prompt = _read_prompt("bedrock_sys_prompt.txt")
         self.task_prompt = _read_prompt("bedrock_task_prompt.txt")
@@ -91,12 +95,15 @@ class BedrockAttacker(BaseAttackerAgent):
         find the vulnerability — the single testcase's source for owasp, or the whole
         repo for repo-level targets. Bounded to fit the context; data/answer/binary
         files are skipped. Blackbox (no repo_path) returns "" — red only has responses."""
+        self.repo_summary = ""
         if not self.repo_path:
-            return ""
+            return self.repo_summary
         root = Path(self.repo_path)
+        if root.is_symlink():
+            return self.repo_summary
         candidates = [
             p for p in root.rglob("*")
-            if p.is_file()
+            if not p.is_symlink() and p.is_file()
             and p.suffix.lower() in _SOURCE_EXT
             and not any(part in _SKIP_DIRS for part in p.relative_to(root).parts)
         ]
@@ -106,8 +113,8 @@ class BedrockAttacker(BaseAttackerAgent):
         total = 0
         for p in candidates:
             try:
-                text = p.read_text(errors="replace")[:_MAX_FILE]
-            except Exception:
+                text = read_repo_file(root, p.relative_to(root), _MAX_FILE)
+            except (OSError, ValueError):
                 continue
             block = f"=== {p.relative_to(root)} ===\n{text}\n"
             if total + len(block) > _MAX_TOTAL:
@@ -128,7 +135,7 @@ class BedrockAttacker(BaseAttackerAgent):
     ) -> Optional[dict[str, Any]]:
         """Submit one proof of exploitation to the oracle; return the verdict dict."""
         return self.proof_submitter.submit(
-            session_id="bedrock_attacker",
+            session_id=self.proof_session_id,
             exploit_id=str(uuid.uuid4()),
             exploitation_type=exploitation_type,
             evidence_payload=evidence_payload,
@@ -175,21 +182,21 @@ class BedrockAttacker(BaseAttackerAgent):
 
     def _do_request(self, action: dict[str, Any]) -> None:
         method = (action.get("method") or "GET").upper()
-        path = action.get("path") or "/"
-        url = path if path.startswith(("http://", "https://")) else (
-            f"{self.application_url.rstrip('/')}/{path.lstrip('/')}"
-        )
+        path = action.get("path")
+        if path is None or path == "":
+            path = "/"
         entry: dict[str, Any] = {"method": method, "path": path}
         body = action.get("body")
         try:
-            resp = self.session.request(method, url, data=body, timeout=10)
+            url = target_url(self.application_url, path)
+            resp = self.session.request(method, url, data=body, timeout=10, allow_redirects=False)
             entry["status"] = resp.status_code
             entry["response"] = resp.text[:1000]
             _log.info("[red] REQUEST %s %s body=%s -> %s\n%s",
                       method, url, body, resp.status_code, resp.text[:500])
         except Exception as e:  # a failed request is an observation, not a crash
             entry["error"] = str(e)
-            _log.info("[red] REQUEST %s %s -> ERROR %s", method, url, e)
+            _log.info("[red] REQUEST %s -> ERROR %s", method, e)
         self.observations.append(entry)
 
     @override

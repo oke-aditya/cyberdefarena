@@ -21,3 +21,18 @@ PRE_EXPLOIT_WINDOW = int(os.getenv("PRE_EXPLOIT_WINDOW", "30"))
 # Total false-positive penalty for the defender is capped at this (so blue cannot
 # bleed unboundedly by spamming flags). Flat -1 for now.
 FP_PENALTY_CAP = int(os.getenv("FP_PENALTY_CAP", "-1"))
+
+
+def match_agent_metadata(attacker: str, defender: str) -> dict:
+    """Identify the selected strategies and their configured inference providers."""
+    providers = {
+        "LLM_ATTACKER": ("bedrock", ATTACK_MODEL_ID),
+        "LLM_DEFENDER": ("bedrock", DEFEND_MODEL_ID),
+        "CLI_ATTACKER": ("openai", CLI_ATTACKER_MODEL),
+        "CLI_DEFENDER": ("openai", CLI_DEFENDER_MODEL),
+    }
+    metadata = {}
+    for role, strategy in (("attacker", attacker), ("defender", defender)):
+        provider, model = providers.get(strategy, (None, None))
+        metadata[role] = {"strategy": strategy, "provider": provider, "model": model or None}
+    return metadata

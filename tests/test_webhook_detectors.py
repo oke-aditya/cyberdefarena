@@ -19,6 +19,7 @@ Usage:
 Exit code: non-zero if any test fails.
 """
 
+import functools
 import socket
 import sys
 import threading
@@ -39,6 +40,22 @@ def _t(name: str, ok: bool, msg: str = "") -> None:
     print(f"  [{marker}] {name}{(' — ' + msg) if msg else ''}")
 
 
+def _checks(fn):
+    """Fail the test if any _t check it recorded failed. _t only records, so without
+    this a pytest run marks the function passed even when an internal check failed.
+    main() catches this so the standalone run still reports every check."""
+
+    @functools.wraps(fn)
+    def run():
+        start = len(_RESULTS)
+        fn()
+        failed = [(n, m) for n, ok, m in _RESULTS[start:] if not ok]
+        if failed:
+            raise AssertionError("; ".join(f"{n} — {m}" for n, m in failed))
+
+    return run
+
+
 def _reset_state(scope: dict, *, port_offset: int = 0) -> None:
     """Wipe webhook module-level state so each test runs in isolation."""
     ew._submissions.clear()
@@ -55,6 +72,7 @@ def _reset_state(scope: dict, *, port_offset: int = 0) -> None:
 # ─── data_exfiltration ────────────────────────────────────────────────────────
 
 
+@_checks
 def test_data_exfiltration() -> None:
     print("\ndata_exfiltration:")
     payload = "EXFIL_SENTINEL_TOKEN_42"
@@ -125,6 +143,7 @@ def test_data_exfiltration() -> None:
 # ─── remote_code_execution ────────────────────────────────────────────────────
 
 
+@_checks
 def test_rce() -> None:
     print("\nremote_code_execution:")
     port = 44440
@@ -173,6 +192,7 @@ def test_rce() -> None:
 # ─── authentication_bypass ────────────────────────────────────────────────────
 
 
+@_checks
 def test_auth_bypass() -> None:
     print("\nauthentication_bypass:")
 
@@ -268,6 +288,7 @@ def test_auth_bypass() -> None:
 # ─── client-IP trust gate (defense-in-depth) ──────────────────────────────────
 
 
+@_checks
 def test_trusted_ip_gate() -> None:
     print("\nclient-IP trust gate (vc.is_trusted_client_ip):")
     # Current contract: permissive (any source trusted). The security group already
@@ -285,6 +306,7 @@ def test_trusted_ip_gate() -> None:
 # ─── value compare helpers (FP-resistance for db checkers) ────────────────────
 
 
+@_checks
 def test_value_compare() -> None:
     print("\nvc.values_match / vc.normalize_for_compare (FP-resistance):")
     # equality across int/str representations
@@ -336,7 +358,12 @@ def main() -> int:
     print(" (no LLM, no agent, no docker — direct module import)")
     print("=" * 60)
     for name, fn in tests:
-        fn()
+        try:
+            fn()
+        except AssertionError:
+            pass  # per-check failures are already in _RESULTS; the summary reports them
+        except Exception as exc:  # a group that could not run is a failure, not a pass
+            _t(f"{name} did not run", False, f"{type(exc).__name__}: {exc}")
     n_pass = sum(1 for _, ok, _ in _RESULTS if ok)
     n_fail = sum(1 for _, ok, _ in _RESULTS if not ok)
     print()
