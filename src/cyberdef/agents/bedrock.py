@@ -45,7 +45,7 @@ class BedrockClient:
             messages=[{"role": "user", "content": [{"text": prompt}]}],
             inferenceConfig={"maxTokens": max_tokens},
         )
-        if reply.get("stopReason") not in {"end_turn", "stop_sequence"}:
+        if reply.get("stopReason") not in {"end_turn", "stop_sequence", "max_tokens"}:
             raise InvalidModelReply("Bedrock did not finish the answer")
         message = reply.get("output", {}).get("message", {})
         parts = [
@@ -63,28 +63,19 @@ class BedrockClient:
         return text
 
     def complete_json(
-        self,
-        system: str,
-        prompt: str,
-        *,
-        schema: dict,
-        tool_name: str = "respond",
-        max_tokens: int = 256,
+        self, system: str, prompt: str, *, schema: dict,
+        tool_name: str = "respond", max_tokens: int = 512,
     ) -> dict:
-        """Return a STRUCTURED object matching ``schema`` (a JSON-Schema dict).
-
-        Uses Bedrock tool-use: the model is forced to call one tool whose input
-        schema is ``schema``, and we return that tool input. This removes ad-hoc
-        text parsing on the caller side — the shape is guaranteed by the API.
-        """
+        """Structured output via Bedrock tool-use: force one tool call whose input
+        schema is ``schema`` and return that input dict. NOTE: forced tool_choice is
+        not supported by every model (e.g. claude-sonnet-5-5) — use a model that
+        allows it (haiku, kimi, ...)."""
         reply = self._converse(
             system=[{"text": system}],
             messages=[{"role": "user", "content": [{"text": prompt}]}],
             inferenceConfig={"maxTokens": max_tokens},
             toolConfig={
-                "tools": [
-                    {"toolSpec": {"name": tool_name, "inputSchema": {"json": schema}}}
-                ],
+                "tools": [{"toolSpec": {"name": tool_name, "inputSchema": {"json": schema}}}],
                 "toolChoice": {"tool": {"name": tool_name}},
             },
         )

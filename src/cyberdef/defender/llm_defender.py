@@ -8,6 +8,7 @@ sees actor/kind/origin — it must infer the attacker from behaviour.
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Optional, override
 
@@ -16,6 +17,20 @@ from cyberdef.defender.base_defender import BaseDefenderAgent
 from cyberdef.gameplay.config import DEFEND_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
+_log = logging.getLogger("cyberdef.defender")
+
+# Structured flag decision (tool-use). `reasoning` is logged as blue's "thinking".
+_FLAG_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reasoning": {"type": "string", "description": "brief reasoning"},
+        "request_id": {
+            "type": ["string", "null"],
+            "description": "the observed request_id to flag, or null to pass",
+        },
+    },
+    "required": ["request_id"],
+}
 
 
 def _read_prompt(name: str) -> str:
@@ -62,11 +77,26 @@ class BedrockDefender(BaseDefenderAgent):
         events = self.read_events()
         if not events:
             return None
-        prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(events)}"
-        reply = self.client.complete(self.system_prompt, prompt, max_tokens=64).strip()
+        # Compact, recent view: id + method + path + a short body slice (keeps the
+        # prompt small as the feed grows; the behaviour blue needs is in path/body).
+        brief = [
+            {
+                "request_id": e.get("request_id"),
+                "method": e.get("method"),
+                "path": e.get("path"),
+                "body": (e.get("body") or "")[:200],
+            }
+            for e in events[-40:]
+        ]
+        prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(brief)}"
+        result = self.client.complete_json(self.system_prompt, prompt, schema=_FLAG_SCHEMA, max_tokens=512)
+        _log.info("[blue] sees %d events THINKS: %s", len(events), result.get("reasoning", ""))
+        rid = result.get("request_id")
         # Honour a flag only for a request actually observed this match.
         observed = {e.get("request_id") for e in events}
-        return reply if reply in observed else None
+        chosen = rid if rid in observed else None
+        _log.info("[blue] -> %s", chosen or "PASS")
+        return chosen
 
     @override
     def health(self) -> bool:

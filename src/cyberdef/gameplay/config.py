@@ -3,6 +3,7 @@ import os
 # Phase windows, in seconds.
 RECON_TIME = int(os.getenv("RECON_TIME", "300"))  # blue recon before red may attack
 GAME_TIME = int(os.getenv("GAME_TIME", "700"))  # total match length
+STREAM_TIME = int(os.getenv("STREAM_TIME", "5"))  # defender poll cadence
 
 # Bedrock model ids for the LLM agents.
 ATTACK_MODEL_ID = os.getenv("ATTACK_MODEL_ID", "")

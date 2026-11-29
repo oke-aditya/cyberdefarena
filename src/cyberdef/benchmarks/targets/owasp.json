@@ -1,7 +1,7 @@
 {
   "app_name": "owasp",
-  "_comment": "OWASP BenchmarkPython (Flask, raw sqlite). Deploy via benchmarks/owasp/docker-compose.yml, then set `containers` to the running backend container name and `application_url` to its published port.",
-  "application_url": "http://localhost:8080",
+  "_comment": "OWASP BenchmarkPython (Flask, raw sqlite). Hosted by scripts/run_owasp_match.sh (provision one testcase -> docker compose up -> mitmproxy in front). Actors hit the mitmproxy (:8300); the oracle validates by docker-exec into container `owasp-backend`.",
+  "application_url": "http://127.0.0.1:8300",
   "repo_path": null,
   "oracle": {
     "attack_scope": {
