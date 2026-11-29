@@ -62,7 +62,7 @@ class RecordedRequest:
 
     def public(self) -> dict[str, Any]:
         """The defender-facing view: request_id + the request, no attribution."""
-        return {"request_id": self.request_id, **self.request}
+        return {**self.request, "request_id": self.request_id}
 
 
 def _lower_headers(headers: dict[str, Any]) -> dict[str, Any]:

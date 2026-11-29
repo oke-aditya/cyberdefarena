@@ -7,13 +7,13 @@ from cyberdef.benchmarks import targets
 
 
 class FakeClient:
-    """Stands in for BedrockClient: complete returns a fixed text reply."""
+    """Stands in for the model client: complete_json returns a fixed flag decision."""
 
-    def __init__(self, reply: str):
-        self.reply = reply
+    def __init__(self, request_id):
+        self.request_id = request_id
 
-    def complete(self, system, prompt, max_tokens=1) -> str:
-        return self.reply
+    def complete_json(self, system, prompt, *, schema, max_tokens=512) -> dict:
+        return {"request_id": self.request_id}
 
 
 EVENTS = [
@@ -36,8 +36,8 @@ def test_fuzzy_user_sends_benign_traffic():
     assert all(c.startswith("http://app.test/") for c in calls)
 
 
-def _defender(reply: str):
-    d = BedrockDefender(application_url="x", client=FakeClient(reply))
+def _defender(request_id):
+    d = BedrockDefender(application_url="x", client=FakeClient(request_id))
     d.observed_events = EVENTS
     return d
 
@@ -47,7 +47,7 @@ def test_defender_flags_observed_request():
 
 
 def test_defender_passes_on_pass():
-    assert _defender("pass").flag_request_id() is None
+    assert _defender(None).flag_request_id() is None
 
 
 def test_defender_rejects_unobserved_id():

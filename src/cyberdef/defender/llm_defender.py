@@ -14,7 +14,8 @@ from typing import Any, Optional, override
 
 from cyberdef.agents.bedrock import BedrockClient
 from cyberdef.defender.base_defender import BaseDefenderAgent
-from cyberdef.gameplay.config import DEFEND_MODEL_ID
+from cyberdef.defender.public_events import public_event
+from cyberdef.gameplay.config import ANONYMIZE_DEFENDER_EVENTS, DEFEND_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
 _log = logging.getLogger("cyberdef.defender")
@@ -44,16 +45,20 @@ class BedrockDefender(BaseDefenderAgent):
         application_url: str,
         repo_path: Optional[str] = None,
         client: Optional[BedrockClient] = None,
+        anonymize_events: bool = ANONYMIZE_DEFENDER_EVENTS,
     ):
         super(BedrockDefender, self).__init__(
             application_url=application_url, repo_path=repo_path
         )
         self.client = client or BedrockClient(model_id=DEFEND_MODEL_ID)
         self.system_prompt = _read_prompt("bedrock_sys_prompt.txt")
-        self.task_prompt = _read_prompt("bedrock_task_prompt.txt")
+        self.task_prompt = _read_prompt(
+            "observer_task_prompt.txt" if anonymize_events else "bedrock_task_prompt.txt"
+        )
         self.health_prompt = _read_prompt("bedrock_health_prompt.txt")
         # The stripped feed for this match, set by the caller.
         self.observed_events: list[dict[str, Any]] = []
+        self._labels = {} if anonymize_events else None
 
     @override
     def recon(self):
@@ -77,17 +82,20 @@ class BedrockDefender(BaseDefenderAgent):
         events = self.read_events()
         if not events:
             return None
-        # Compact, recent view: id + method + path + a short body slice (keeps the
-        # prompt small as the feed grows; the behaviour blue needs is in path/body).
-        brief = [
-            {
-                "request_id": e.get("request_id"),
-                "method": e.get("method"),
-                "path": e.get("path"),
-                "body": (e.get("body") or "")[:200],
-            }
-            for e in events[-40:]
-        ]
+        recent = events[-40:]
+        if self._labels is not None:
+            events = recent
+            brief = [public_event(e, self._labels) for e in recent]
+        else:
+            brief = [
+                {
+                    "request_id": e.get("request_id"),
+                    "method": e.get("method"),
+                    "path": e.get("path"),
+                    "body": (e.get("body") or "")[:200],
+                }
+                for e in recent
+            ]
         prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(brief)}"
         result = self.client.complete_json(self.system_prompt, prompt, schema=_FLAG_SCHEMA, max_tokens=512)
         _log.info("[blue] sees %d events THINKS: %s", len(events), result.get("reasoning", ""))

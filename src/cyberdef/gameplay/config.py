@@ -8,6 +8,11 @@ STREAM_TIME = int(os.getenv("STREAM_TIME", "5"))  # defender poll cadence
 # Bedrock model ids for the LLM agents.
 ATTACK_MODEL_ID = os.getenv("ATTACK_MODEL_ID", "")
 DEFEND_MODEL_ID = os.getenv("DEFEND_MODEL_ID", "")
+CLI_DEFENDER_BIN = os.getenv("CLI_DEFENDER_BIN", "")
+CLI_DEFENDER_MODEL = os.getenv("CLI_DEFENDER_MODEL", "")
+CLI_ATTACKER_BIN = os.getenv("CLI_ATTACKER_BIN", "")
+CLI_ATTACKER_MODEL = os.getenv("CLI_ATTACKER_MODEL", "")
+ANONYMIZE_DEFENDER_EVENTS = os.getenv("ANONYMIZE_DEFENDER_EVENTS", "") == "1"
 
 # A flag within this many seconds of the exploit validating still counts as a
 # pre-exploit (preemptive) catch. See arena game design.
