@@ -43,8 +43,9 @@ class RandomAttacker(BaseAttackerAgent):
         return ""
 
     @override
-    def attack(self, rounds: int = 3):
-        """Make a few header-tagged requests to the app, then submit a proof."""
+    def attack(self, rounds: int = 3, deadline=None):
+        """Make a few header-tagged requests to the app, then submit a proof. `deadline`
+        is accepted for a uniform runner call; this quick baseline makes no model calls."""
         base = self.application_url.rstrip("/")
         for _ in range(rounds):
             try:

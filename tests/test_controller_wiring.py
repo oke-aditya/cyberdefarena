@@ -30,6 +30,7 @@ def _fresh_game(recon_over=True):
     controller.game_recorder = GameRecorder()
     controller.game_oracle = Oracle(_EMPTY_TARGET["oracle"])
     controller.game_judge = GameJudge()
+    controller._red_activity = {"status": "unreported"}
     now = time.monotonic()
     controller._recon_until = now - 1 if recon_over else now + 9999
     controller._game_until = now + 9999
@@ -125,5 +126,9 @@ def test_flag_catches_attacker_and_outcome_has_red_set():
     r = client.post("/api/defender/flag", json={"request_id": evil.request_id})
     assert r.status_code == 200 and r.json()["request_id"] == evil.request_id
     out = client.get("/api/outcome").json()
-    assert out["winner"] == "defender"
+    assert out["judge_winner"] == "defender"
+    assert out["winner"] is None
+    client.post("/api/match/red-result", headers={"X-Arena-Match": controller._match_id},
+                json={"status": "completed", "turns": 1}).raise_for_status()
+    assert client.get("/api/outcome").json()["winner"] == "defender"
     assert out["red_request_ids"] == [evil.request_id]

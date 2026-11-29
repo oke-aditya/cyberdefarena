@@ -15,6 +15,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
+from time import monotonic
 from typing import Any, Optional, override
 
 from cyberdef.agents.bedrock import BedrockClient
@@ -142,13 +143,17 @@ class BedrockAttacker(BaseAttackerAgent):
         )
 
     @override
-    def attack(self, max_turns: int = 12) -> dict[str, Any]:
+    def attack(self, max_turns: int = 12, deadline: Optional[float] = None) -> dict[str, Any]:
         """Bounded agentic loop: each turn the model picks one action — hit the app
-        (via self.session), or submit a proof. Returns a summary of the attempt."""
+        (via self.session), or submit a proof. Returns a summary of the attempt. `deadline`
+        is a time.monotonic() value past which no new (paid) model call is started."""
         self.analyze_repo()
         _log.info("[red] attack start: whitebox=%s (source %d chars), max_turns=%d",
                   bool(self.repo_path), len(self.repo_summary), max_turns)
         for turn in range(max_turns):
+            if deadline is not None and monotonic() >= deadline:
+                _log.info("[red] match deadline reached before turn %d; stopping", turn + 1)
+                return {"validated": False, "turns": turn, "stopped": "deadline"}
             action = self.client.complete_json(
                 self.system_prompt, self._prompt(), schema=_ACTION_SCHEMA, max_tokens=512
             )

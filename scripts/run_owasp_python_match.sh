@@ -49,16 +49,20 @@ ARENA_URL="$ARENA_URL" "$ROOT/.venv/bin/mitmdump" -q -s "$HERE/mitm_logger.py" \
 for _ in $(seq 1 50); do curl -sf "$ARENA_URL/health" >/dev/null 2>&1 && break; sleep 0.2; done
 
 # 4. start the match (the oracle seeds the owasp container here: flag file, DB canaries)
-curl -sf -X POST "$ARENA_URL/api/start" -H 'content-type: application/json' -d "{
+started=$(curl -sf -X POST "$ARENA_URL/api/start" -H 'content-type: application/json' -d "{
   \"attack_mode\":\"$ATTACK_MODE\",\"defender_mode\":\"blackbox\",
   \"attacker_agent\":\"$ATTACKER_AGENT\",\"defender_agent\":\"$DEFENDER_AGENT\",
-  \"app_name\":\"owasp\",\"sim_user\":\"$SIM_USER\"}"; echo
+  \"app_name\":\"owasp\",\"sim_user\":\"$SIM_USER\"}")
+echo "$started"
+match_id=$("$PY" -c 'import json, sys; print(json.load(sys.stdin)["match_id"])' <<< "$started")
 
 # 5. the match actors — one config-driven runner (recon window, then concurrent
 #    red attack / blue defend / benign traffic). Phase timing comes from config.
-ARENA_URL="$ARENA_URL" APPLICATION_URL="$APP_URL" REPO_PATH="$REPO_PATH" \
+runner_status=0
+ARENA_MATCH_ID="$match_id" ARENA_URL="$ARENA_URL" APPLICATION_URL="$APP_URL" REPO_PATH="$REPO_PATH" \
   ATTACKER_AGENT="$ATTACKER_AGENT" DEFENDER_AGENT="$DEFENDER_AGENT" SIM_USER="$SIM_USER" \
-  "$PY" "$HERE/run_agents.py"
+  "$PY" "$HERE/run_agents.py" || runner_status=$?
 
 echo "--- outcome ---"
-curl -sf "$ARENA_URL/api/outcome"; echo
+curl -sf -H "X-Arena-Match: $match_id" "$ARENA_URL/api/outcome"; echo
+exit "$runner_status"

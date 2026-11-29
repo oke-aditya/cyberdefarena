@@ -7,6 +7,8 @@ the HTTP endpoints. Traffic is observed by a capture proxy (mitmproxy) that PUSH
 request to /api/observe — no log file or pump on our side.
 
   POST /api/start           — build the game for a target, start the phase clock
+  GET  /api/match/clock     — remaining time and match ID for runner accounting
+  POST /api/match/red-result — terminal report from the match runner
   POST /api/observe         — the capture proxy pushes one observed request
   POST /api/attacker/proof  — red proof -> oracle.validate -> judge.score_proof
   GET  /api/defender/events — blue reads the identity-stripped traffic feed
@@ -32,7 +34,7 @@ from cyberdef.benchmarks import targets
 from cyberdef.exploit.oracle import Oracle
 from cyberdef.gameplay.config import GAME_TIME, RECON_TIME, match_agent_metadata
 from cyberdef.gameplay.judge import GameJudge
-from cyberdef.gameplay.models import StartGame, ProofRequest, FlagRequest, DefenderTurn
+from cyberdef.gameplay.models import StartGame, ProofRequest, FlagRequest, DefenderTurn, WorkerReport
 
 from cyberdef.gameplay.recorder import GameRecorder
 
@@ -51,6 +53,7 @@ _blue_lock = Lock()
 _match_id = ""
 MatchHeader = Annotated[Optional[str], Header(alias="X-Arena-Match")]
 _match_agents = {}
+_red_activity = {"status": "unreported"}
 
 # Per-run log file under runs/ (plain stdlib logging). Written in-process only —
 # NEVER served over HTTP, because it holds the ground-truth attribution (red-set) an
@@ -69,7 +72,7 @@ async def health():
 @app.post("/api/start")
 def start(start_game: StartGame):
     """Build the game for a target and start the phase clock."""
-    global _match_agents, _match_id
+    global _match_agents, _match_id, _red_activity
     global game_recorder, game_oracle, game_judge, _recon_until, _game_until
     target = targets.load_target(start_game.app_name)
 
@@ -80,6 +83,8 @@ def start(start_game: StartGame):
         game_judge = GameJudge()
         _defender_turns.clear()
         _match_id = uuid4().hex
+        match_id = _match_id
+        _red_activity = {"status": "unreported"}
         now = time.monotonic()
         _recon_until = now + RECON_TIME
         _game_until = now + GAME_TIME
@@ -98,6 +103,7 @@ def start(start_game: StartGame):
 
     return {
         "status": "started",
+        "match_id": match_id,
         "app": start_game.app_name,
         "application_url": target.get("application_url"),
         "recon_seconds": RECON_TIME,
@@ -160,6 +166,32 @@ def _check_match(match_id):
         raise HTTPException(status_code=409, detail="different match")
 
 
+@app.get("/api/match/clock")
+def match_clock(match_id: MatchHeader = None):
+    """Return the remaining match time without exposing player or judge data."""
+    with _blue_lock:
+        _check_match(match_id)
+        remaining = 0.0 if game_judge.round_over else max(0.0, _game_until - time.monotonic())
+        return {"match_id": _match_id, "remaining_seconds": remaining}
+
+
+@app.post("/api/match/red-result")
+def red_result(report: WorkerReport, match_id: Annotated[str, Header(alias="X-Arena-Match")]):
+    """Attach the runner's terminal participation report to this match."""
+    global _red_activity
+    activity = report.activity()
+    with _blue_lock:
+        _check_match(match_id)
+        if (report.status == "completed" and report.turns is None
+                and _match_agents.get("attacker", {}).get("provider")):
+            raise HTTPException(status_code=422, detail="completed model worker must report its turn count")
+        if _red_activity["status"] != "unreported" and activity != _red_activity:
+            raise HTTPException(status_code=409, detail="red outcome already recorded")
+        _red_activity = activity
+        _log.info("red_outcome match=%s %s", match_id, json.dumps(activity))
+    return activity
+
+
 def _count_turn(outcome: str):
     _defender_turns[outcome] += 1
     _log.info("defender turn %s", outcome)
@@ -204,13 +236,14 @@ def flag(flag_request: FlagRequest, match_id: MatchHeader = None):
 
 
 @app.get("/api/outcome")
-def outcome():
+def outcome(match_id: MatchHeader = None):
     """The scored outcome so far, plus the recorder's authoritative red-set (audit)."""
     with _blue_lock:
-        _check_match(None)
+        _check_match(match_id)
         ro = game_judge.outcome()
         turns = _defender_turns.copy()
         actors, red_ids = _match_agents, sorted(game_recorder.red_request_ids())
+        red = _red_activity.copy()
     completed = turns["flag"] + turns["pass"]
     failed = sum(turns[key] for key in (
         "invalid_id", "timeout", "provider_error", "transport_error", "configuration_error"
@@ -223,8 +256,10 @@ def outcome():
         "transport_errors": turns["transport_error"],
     }
     result = {
+        "attacker_activity": red,
         "defender_activity": activity,
-        "winner": ro.winner,
+        "winner": ro.winner if red["status"] == "completed" else None,
+        "judge_winner": ro.winner,
         "configured_agents": actors,
         "attacker_reward": ro.attacker_reward.name,
         "defender_score": ro.defender_score,

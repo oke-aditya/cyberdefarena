@@ -119,6 +119,32 @@ class CliRunnerTests(unittest.TestCase):
         self.assertEqual(self.activity()["completed_decisions"], 1)
         self.assertEqual(self.api.get("/api/outcome").json()["false_positives"], 0)
 
+    def test_claude_defender_uses_same_prompt_and_submits_recorder_id(self):
+        self.tick(json.dumps({"request_id": None}))
+        expected = self.child.call_args.kwargs["input"]
+        os.environ.update(DEFENDER_AGENT="CLAUDE_CODE_DEFENDER", CLAUDE_DEFENDER_API_KEY="dummy")
+        self.enterContext(patch.object(self.runner.config, "CLAUDE_DEFENDER_BIN", sys.executable))
+        self.enterContext(patch.object(self.runner.config, "CLAUDE_DEFENDER_MODEL", "fixture"))
+        self.enterContext(patch.object(self.runner.config, "CLAUDE_DEFENDER_BEDROCK", False))
+
+        def claude_reply(args, **opts):
+            self.assertEqual(expected, opts["input"])
+            self.assertNotIn("private-", opts["input"])
+            self.assertEqual(list(Path(opts["cwd"]).iterdir()), [])
+            self.assertNotIn("CLI_DEFENDER_API_KEY", opts["env"])
+            self.assertNotIn("GRADING_KEY", opts["env"])
+            self.assertEqual(opts["env"]["ANTHROPIC_API_KEY"], "dummy")
+            self.assertEqual(args[args.index("--tools") + 1], "")
+            self.assertIn("--strict-mcp-config", args)
+            envelope = {"type": "result", "subtype": "success", "is_error": False,
+                        "structured_output": {"request_id": self.rid}}
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(envelope))
+
+        self.child.side_effect = claude_reply
+        self.tick(None)
+        self.assertEqual(self.activity()["counts"], {"pass": 1, "flag": 1})
+        self.assertEqual(self.api.get("/api/outcome").json()["false_positives"], 1)
+
     def test_server_deadline_is_exclusive_even_for_an_external_flagger(self):
         self.now = 0.999
         self.assertEqual(self.api.post("/api/defender/flag", json={"request_id": self.rid}).status_code, 200)

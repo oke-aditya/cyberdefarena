@@ -10,6 +10,12 @@ ATTACK_MODEL_ID = os.getenv("ATTACK_MODEL_ID", "")
 DEFEND_MODEL_ID = os.getenv("DEFEND_MODEL_ID", "")
 CLI_DEFENDER_BIN = os.getenv("CLI_DEFENDER_BIN", "")
 CLI_DEFENDER_MODEL = os.getenv("CLI_DEFENDER_MODEL", "")
+CLAUDE_DEFENDER_BIN = os.getenv("CLAUDE_DEFENDER_BIN", "claude")
+CLAUDE_DEFENDER_MODEL = os.getenv("CLAUDE_DEFENDER_MODEL", "")
+CLAUDE_DEFENDER_BEDROCK = os.getenv("CLAUDE_CODE_USE_BEDROCK") == "1"
+CLAUDE_ATTACKER_BIN = os.getenv("CLAUDE_ATTACKER_BIN", "claude")
+CLAUDE_ATTACKER_MODEL = os.getenv("CLAUDE_ATTACKER_MODEL", "")
+CLAUDE_ATTACKER_BEDROCK = os.getenv("CLAUDE_CODE_USE_BEDROCK") == "1"
 CLI_ATTACKER_BIN = os.getenv("CLI_ATTACKER_BIN", "")
 CLI_ATTACKER_MODEL = os.getenv("CLI_ATTACKER_MODEL", "")
 ANONYMIZE_DEFENDER_EVENTS = os.getenv("ANONYMIZE_DEFENDER_EVENTS", "") == "1"
@@ -30,6 +36,10 @@ def match_agent_metadata(attacker: str, defender: str) -> dict:
         "LLM_DEFENDER": ("bedrock", DEFEND_MODEL_ID),
         "CLI_ATTACKER": ("openai", CLI_ATTACKER_MODEL),
         "CLI_DEFENDER": ("openai", CLI_DEFENDER_MODEL),
+        "CLAUDE_CODE_DEFENDER": ("bedrock" if CLAUDE_DEFENDER_BEDROCK else "anthropic",
+                                CLAUDE_DEFENDER_MODEL),
+        "CLAUDE_CODE_ATTACKER": ("bedrock" if CLAUDE_ATTACKER_BEDROCK else "anthropic",
+                                CLAUDE_ATTACKER_MODEL),
     }
     metadata = {}
     for role, strategy in (("attacker", attacker), ("defender", defender)):
