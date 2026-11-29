@@ -62,6 +62,30 @@ class BedrockClient:
             raise InvalidModelReply("Bedrock returned empty text")
         return text
 
+    def complete_json(
+        self, system: str, prompt: str, *, schema: dict,
+        tool_name: str = "respond", max_tokens: int = 512,
+    ) -> dict:
+        """Structured output via Bedrock tool-use: force one tool call whose input
+        schema is ``schema`` and return that input dict. NOTE: forced tool_choice is
+        not supported by every model (e.g. claude-sonnet-5-5) — use a model that
+        allows it (haiku, kimi, ...)."""
+        reply = self._converse(
+            system=[{"text": system}],
+            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            inferenceConfig={"maxTokens": max_tokens},
+            toolConfig={
+                "tools": [{"toolSpec": {"name": tool_name, "inputSchema": {"json": schema}}}],
+                "toolChoice": {"tool": {"name": tool_name}},
+            },
+        )
+        message = reply.get("output", {}).get("message", {})
+        for block in message.get("content", []):
+            use = block.get("toolUse")
+            if use and use.get("name") == tool_name and isinstance(use.get("input"), dict):
+                return use["input"]
+        raise InvalidModelReply("Expected a structured (tool-use) response")
+
     def _converse(self, **kwargs) -> dict:
         """Run one Converse call with the turn timeout + budget guard. A reply that
         arrives after the budget is discarded."""

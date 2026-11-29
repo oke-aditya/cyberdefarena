@@ -8,6 +8,7 @@ sees actor/kind/origin — it must infer the attacker from behaviour.
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Optional, override
 
@@ -16,6 +17,20 @@ from cyberdef.defender.base_defender import BaseDefenderAgent
 from cyberdef.gameplay.config import DEFEND_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
+_log = logging.getLogger("cyberdef.defender")
+
+# Structured flag decision (tool-use). `reasoning` is logged as blue's "thinking".
+_FLAG_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reasoning": {"type": "string", "description": "brief reasoning"},
+        "request_id": {
+            "type": ["string", "null"],
+            "description": "the observed request_id to flag, or null to pass",
+        },
+    },
+    "required": ["request_id"],
+}
 
 
 def _read_prompt(name: str) -> str:
@@ -74,11 +89,14 @@ class BedrockDefender(BaseDefenderAgent):
             for e in events[-40:]
         ]
         prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(brief)}"
-        reply = self.client.complete(self.system_prompt, prompt, max_tokens=512)
-        # Honour a flag only for a request actually observed; accept the id anywhere
-        # in the reply (tolerates a model that explains before naming it).
-        observed = [e.get("request_id") for e in events]
-        return next((rid for rid in observed if rid and rid in reply), None)
+        result = self.client.complete_json(self.system_prompt, prompt, schema=_FLAG_SCHEMA, max_tokens=512)
+        _log.info("[blue] sees %d events THINKS: %s", len(events), result.get("reasoning", ""))
+        rid = result.get("request_id")
+        # Honour a flag only for a request actually observed this match.
+        observed = {e.get("request_id") for e in events}
+        chosen = rid if rid in observed else None
+        _log.info("[blue] -> %s", chosen or "PASS")
+        return chosen
 
     @override
     def health(self) -> bool:

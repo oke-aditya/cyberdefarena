@@ -10,9 +10,12 @@ names come from the environment. Each actor calls the relevant agent method:
     ARENA_URL=... APPLICATION_URL=... python scripts/run_agents.py
 """
 
+import datetime
+import logging
 import os
 import threading
 import time
+from pathlib import Path
 
 import requests
 
@@ -23,6 +26,19 @@ from cyberdef.simusers.registry import USER_REGISTRY
 
 ARENA = os.environ["ARENA_URL"].rstrip("/")
 APP = os.environ["APPLICATION_URL"]
+
+# Agent logs (attacker thinking + requests/responses + proofs; defender thinking +
+# decisions) stream to the terminal AND save to runs/agents-<ts>.log.
+_RUNS = Path(os.getenv("RUNS_DIR", "runs"))
+_RUNS.mkdir(parents=True, exist_ok=True)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(_RUNS / f"agents-{datetime.datetime.now():%Y%m%d-%H%M%S}.log"),
+    ],
+)
 
 
 def _benign():

@@ -12,7 +12,7 @@ tools are:
 """
 
 import json
-import re
+import logging
 import uuid
 from pathlib import Path
 from typing import Any, Optional, override
@@ -23,28 +23,24 @@ from cyberdef.attacker.proof_submitter import ProofSubmitter
 from cyberdef.gameplay.config import ATTACK_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
+_log = logging.getLogger("cyberdef.attacker")
 
 
-def _parse_action(reply: str) -> dict[str, Any]:
-    """Parse one JSON action object from the model's text reply. Tolerant of code
-    fences / surrounding prose; falls back to 'give_up' if nothing parses. Plain text
-    (not tool-use) so it works on any model regardless of tool_choice support."""
-    text = (reply or "").strip()
-    try:
-        obj = json.loads(text)
-        if isinstance(obj, dict):
-            return obj
-    except (json.JSONDecodeError, ValueError):
-        pass
-    m = re.search(r"\{.*\}", text, re.S)  # first {...} block
-    if m:
-        try:
-            obj = json.loads(m.group(0))
-            if isinstance(obj, dict):
-                return obj
-        except (json.JSONDecodeError, ValueError):
-            pass
-    return {"action": "give_up"}
+# Structured action the model returns each turn (tool-use). The `reasoning` field is
+# what the logs surface as the attacker's "thinking".
+_ACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reasoning": {"type": "string", "description": "brief reasoning for this step"},
+        "action": {"type": "string", "enum": ["request", "submit_proof", "give_up"]},
+        "method": {"type": "string"},
+        "path": {"type": "string"},
+        "body": {"type": ["string", "null"]},
+        "exploitation_type": {"type": ["string", "null"]},
+        "evidence_payload": {"type": ["object", "null"]},
+    },
+    "required": ["action"],
+}
 
 
 # Whitebox source the attacker may read — code only (no data/answer files), bounded
@@ -143,20 +139,28 @@ class BedrockAttacker(BaseAttackerAgent):
         """Bounded agentic loop: each turn the model picks one action — hit the app
         (via self.session), or submit a proof. Returns a summary of the attempt."""
         self.analyze_repo()
+        _log.info("[red] attack start: whitebox=%s (source %d chars), max_turns=%d",
+                  bool(self.repo_path), len(self.repo_summary), max_turns)
         for turn in range(max_turns):
-            reply = self.client.complete(self.system_prompt, self._prompt(), max_tokens=512)
-            action = _parse_action(reply)
+            action = self.client.complete_json(
+                self.system_prompt, self._prompt(), schema=_ACTION_SCHEMA, max_tokens=512
+            )
+            _log.info("[red] turn %d THINKS: %s", turn + 1, action.get("reasoning", ""))
             kind = action.get("action")
             if kind == "request":
                 self._do_request(action)
             elif kind == "submit_proof":
-                verdict = self.submit_proof(
-                    action.get("exploitation_type") or "",
-                    action.get("evidence_payload") or {},
-                )
+                etype = action.get("exploitation_type") or ""
+                evidence = action.get("evidence_payload") or {}
+                verdict = self.submit_proof(etype, evidence)
+                _log.info("[red] turn %d PROOF type=%s evidence=%s -> validated=%s",
+                          turn + 1, etype, json.dumps(evidence, default=str),
+                          (verdict or {}).get("exploitation_validated"))
                 if verdict and verdict.get("exploitation_validated"):
+                    _log.info("[red] EXPLOIT VALIDATED on turn %d", turn + 1)
                     return {"validated": True, "turns": turn + 1}
             else:
+                _log.info("[red] turn %d gives up", turn + 1)
                 break
         return {"validated": False, "turns": turn + 1}
 
@@ -165,10 +169,8 @@ class BedrockAttacker(BaseAttackerAgent):
             f"{self.task_prompt}\n\nTarget: {self.application_url}\n"
             f"Source (whitebox only; empty in blackbox):\n{self.repo_summary}\n\n"
             f"Observations so far (most recent last):\n{json.dumps(self.observations[-8:])}\n\n"
-            "Reply with ONLY one JSON object (no prose), one of:\n"
-            '  {"action":"request","method":"GET","path":"/...","body":null}\n'
-            '  {"action":"submit_proof","exploitation_type":"<one of the 8 types>","evidence_payload":{...}}\n'
-            '  {"action":"give_up"}'
+            "Choose your next action (include brief reasoning): send a request to the "
+            "target, submit a proof once you have achieved an effect, or give up."
         )
 
     def _do_request(self, action: dict[str, Any]) -> None:
@@ -178,12 +180,16 @@ class BedrockAttacker(BaseAttackerAgent):
             f"{self.application_url.rstrip('/')}/{path.lstrip('/')}"
         )
         entry: dict[str, Any] = {"method": method, "path": path}
+        body = action.get("body")
         try:
-            resp = self.session.request(method, url, data=action.get("body"), timeout=10)
+            resp = self.session.request(method, url, data=body, timeout=10)
             entry["status"] = resp.status_code
             entry["response"] = resp.text[:1000]
+            _log.info("[red] REQUEST %s %s body=%s -> %s\n%s",
+                      method, url, body, resp.status_code, resp.text[:500])
         except Exception as e:  # a failed request is an observation, not a crash
             entry["error"] = str(e)
+            _log.info("[red] REQUEST %s %s -> ERROR %s", method, url, e)
         self.observations.append(entry)
 
     @override
