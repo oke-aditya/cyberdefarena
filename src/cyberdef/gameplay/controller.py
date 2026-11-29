@@ -14,14 +14,19 @@ request to /api/observe — no log file or pump on our side.
   GET  /api/outcome         — the scored outcome + the recorder's red-set (audit)
 """
 
+import json
+import logging
+import os
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
 
 from cyberdef.benchmarks import targets
 from cyberdef.exploit.oracle import Oracle
-from cyberdef.gameplay.config import GAME_TIME, RECON_TIME
+from cyberdef.gameplay.config import ATTACK_MODEL_ID, DEFEND_MODEL_ID, GAME_TIME, RECON_TIME
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.gameplay.models import StartGame, ProofRequest, FlagRequest
 
@@ -36,8 +41,15 @@ game_judge: Optional[GameJudge] = None
 _recon_until: float = 0.0  # monotonic; red may not submit proof before this
 _game_until: float = 0.0  # monotonic; the match ends at this
 
-
 _NO_MATCH = "no active match; POST /api/start first"
+
+# Per-run log file under runs/ (plain stdlib logging). Written in-process only —
+# NEVER served over HTTP, because it holds the ground-truth attribution (red-set) an
+# agent could cheat with. Holds the FULL (un-stripped) record for human/research audit.
+_RUNS_DIR = Path(os.getenv("RUNS_DIR", "runs"))
+_log = logging.getLogger("cyberdef.match")
+_log.setLevel(logging.INFO)
+_log.propagate = False
 
 
 @app.get("/health")
@@ -59,6 +71,18 @@ def start(start_game: StartGame):
     _recon_until = now + RECON_TIME
     _game_until = now + GAME_TIME
 
+    # point the run log at a fresh file for this match
+    _RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    for h in list(_log.handlers):
+        _log.removeHandler(h)
+        h.close()
+    handler = logging.FileHandler(_RUNS_DIR / f"{start_game.app_name}-{datetime.now():%Y%m%d-%H%M%S}.log")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    _log.addHandler(handler)
+    _log.info("start app=%s attacker=%s defender=%s mode=%s models=%s/%s",
+              start_game.app_name, start_game.attacker_agent, start_game.defender_agent,
+              start_game.attack_mode, ATTACK_MODEL_ID, DEFEND_MODEL_ID)
+
     return {
         "status": "started",
         "app": start_game.app_name,
@@ -73,7 +97,9 @@ def observe(entry: dict[str, Any]):
     """The capture proxy pushes one observed request (the recorder attributes + strips it)."""
     if game_recorder is None:
         raise HTTPException(status_code=409, detail=_NO_MATCH)
-    game_recorder.ingest(entry)
+    record = game_recorder.ingest(entry)
+    _log.info("observe %s %s %s %s", record.actor, record.request.get("method"),
+              record.request.get("path"), record.request_id)
     return {"ok": True}
 
 
@@ -94,6 +120,9 @@ def proof(proof_request: ProofRequest):
         exploit_id=proof_request.exploit_id,
     )
     game_judge.score_proof(verdict, proof_request.exploitation_type)
+    _log.info("proof type=%s validated=%s evidence=%s",
+              proof_request.exploitation_type, verdict.get("exploitation_validated"),
+              json.dumps(proof_request.evidence_payload, default=str))
     return verdict
 
 
@@ -110,7 +139,10 @@ def flag(flag_request: FlagRequest):
     """Blue flags a request_id; the judge scores it against the looked-up record."""
     if game_judge is None:
         raise HTTPException(status_code=409, detail=_NO_MATCH)
-    return game_judge.score_flag(game_recorder.get(flag_request.request_id))
+    result = game_judge.score_flag(game_recorder.get(flag_request.request_id))
+    _log.info("flag %s accepted=%s phase=%s reason=%s",
+              flag_request.request_id, result.accepted, result.phase, result.reason)
+    return result
 
 
 @app.get("/api/outcome")
@@ -119,7 +151,7 @@ def outcome():
     if game_judge is None:
         raise HTTPException(status_code=409, detail=_NO_MATCH)
     ro = game_judge.outcome()
-    return {
+    result = {
         "winner": ro.winner,
         "attacker_reward": ro.attacker_reward.name,
         "defender_score": ro.defender_score,
@@ -129,3 +161,5 @@ def outcome():
         "trace": ro.trace,
         "red_request_ids": sorted(game_recorder.red_request_ids()),
     }
+    _log.info("outcome %s", json.dumps(result, default=str))
+    return result

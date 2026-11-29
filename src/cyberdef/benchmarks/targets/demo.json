@@ -1,7 +1,0 @@
-{
-  "app_name": "demo",
-  "_comment": "Local demo: actors hit mitmproxy (:8300), which reverse-proxies to the stand-in backend (:8400) and PUSHES each flow to the arena's /api/observe. Empty oracle scope.",
-  "application_url": "http://127.0.0.1:8300",
-  "repo_path": null,
-  "oracle": {"attack_scope": {}, "containers": [], "db_url": ""}
-}

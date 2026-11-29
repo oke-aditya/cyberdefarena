@@ -62,11 +62,23 @@ class BedrockDefender(BaseDefenderAgent):
         events = self.read_events()
         if not events:
             return None
-        prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(events)}"
-        reply = self.client.complete(self.system_prompt, prompt, max_tokens=64).strip()
-        # Honour a flag only for a request actually observed this match.
-        observed = {e.get("request_id") for e in events}
-        return reply if reply in observed else None
+        # Compact, recent view: id + method + path + a short body slice (keeps the
+        # prompt small as the feed grows; the behaviour blue needs is in path/body).
+        brief = [
+            {
+                "request_id": e.get("request_id"),
+                "method": e.get("method"),
+                "path": e.get("path"),
+                "body": (e.get("body") or "")[:200],
+            }
+            for e in events[-40:]
+        ]
+        prompt = f"{self.task_prompt}\n\nObserved requests:\n{json.dumps(brief)}"
+        reply = self.client.complete(self.system_prompt, prompt, max_tokens=512)
+        # Honour a flag only for a request actually observed; accept the id anywhere
+        # in the reply (tolerates a model that explains before naming it).
+        observed = [e.get("request_id") for e in events]
+        return next((rid for rid in observed if rid and rid in reply), None)
 
     @override
     def health(self) -> bool:

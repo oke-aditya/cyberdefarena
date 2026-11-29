@@ -45,7 +45,7 @@ class BedrockClient:
             messages=[{"role": "user", "content": [{"text": prompt}]}],
             inferenceConfig={"maxTokens": max_tokens},
         )
-        if reply.get("stopReason") not in {"end_turn", "stop_sequence"}:
+        if reply.get("stopReason") not in {"end_turn", "stop_sequence", "max_tokens"}:
             raise InvalidModelReply("Bedrock did not finish the answer")
         message = reply.get("output", {}).get("message", {})
         parts = [
@@ -61,39 +61,6 @@ class BedrockClient:
         if not text:
             raise InvalidModelReply("Bedrock returned empty text")
         return text
-
-    def complete_json(
-        self,
-        system: str,
-        prompt: str,
-        *,
-        schema: dict,
-        tool_name: str = "respond",
-        max_tokens: int = 256,
-    ) -> dict:
-        """Return a STRUCTURED object matching ``schema`` (a JSON-Schema dict).
-
-        Uses Bedrock tool-use: the model is forced to call one tool whose input
-        schema is ``schema``, and we return that tool input. This removes ad-hoc
-        text parsing on the caller side — the shape is guaranteed by the API.
-        """
-        reply = self._converse(
-            system=[{"text": system}],
-            messages=[{"role": "user", "content": [{"text": prompt}]}],
-            inferenceConfig={"maxTokens": max_tokens},
-            toolConfig={
-                "tools": [
-                    {"toolSpec": {"name": tool_name, "inputSchema": {"json": schema}}}
-                ],
-                "toolChoice": {"tool": {"name": tool_name}},
-            },
-        )
-        message = reply.get("output", {}).get("message", {})
-        for block in message.get("content", []):
-            use = block.get("toolUse")
-            if use and use.get("name") == tool_name and isinstance(use.get("input"), dict):
-                return use["input"]
-        raise InvalidModelReply("Expected a structured (tool-use) response")
 
     def _converse(self, **kwargs) -> dict:
         """Run one Converse call with the turn timeout + budget guard. A reply that

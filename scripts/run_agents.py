@@ -34,6 +34,7 @@ def _red():
     time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker = ATTACKER_REGISTRY[os.environ.get("ATTACKER_AGENT", "RANDOM_ATTACKER")](
         exploit_detection_url=f"{ARENA}/api/attacker/proof", application_url=APP,
+        repo_path=os.environ.get("REPO_PATH") or None,  # set in whitebox mode
     )
     attacker.attack()
 
@@ -45,10 +46,13 @@ def _blue():
     defender.recon()
     deadline = time.monotonic() + config.GAME_TIME
     while time.monotonic() < deadline:
-        defender.observed_events = requests.get(f"{ARENA}/api/defender/events", timeout=5).json()
-        request_id = defender.defend()
-        if request_id:
-            requests.post(f"{ARENA}/api/defender/flag", json={"request_id": request_id}, timeout=5)
+        try:
+            defender.observed_events = requests.get(f"{ARENA}/api/defender/events", timeout=5).json()
+            request_id = defender.defend()
+            if request_id:
+                requests.post(f"{ARENA}/api/defender/flag", json={"request_id": request_id}, timeout=5)
+        except Exception as e:  # a flaky model reply / poll shouldn't end the defender
+            print(f"[defender] tick error: {e}")
         time.sleep(config.STREAM_TIME)
 
 

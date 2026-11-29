@@ -21,7 +21,14 @@ TESTCASE="${TESTCASE:-BenchmarkTest00001}"   # one instance (pathtraver)
 STAGE="${STAGE:-/tmp/owasp_stage}"
 COMPOSE="docker compose -f $STAGE/docker-compose.yml"
 
-export RECON_TIME=2 GAME_TIME=10 STREAM_TIME=1
+# Agents + phase timing (override via env). LLM agents additionally need
+# ATTACK_MODEL_ID / DEFEND_MODEL_ID in the environment (read by cyberdef.gameplay.config).
+ATTACKER_AGENT="${ATTACKER_AGENT:-RANDOM_ATTACKER}"
+DEFENDER_AGENT="${DEFENDER_AGENT:-RANDOM_DEFENDER}"
+SIM_USER="${SIM_USER:-FUZZY_USER}"
+ATTACK_MODE="${ATTACK_MODE:-blackbox}"   # whitebox -> the attacker gets the source tree
+export RECON_TIME="${RECON_TIME:-2}" GAME_TIME="${GAME_TIME:-10}" STREAM_TIME="${STREAM_TIME:-1}"
+REPO_PATH=""; [ "$ATTACK_MODE" = "whitebox" ] && REPO_PATH="$STAGE"
 
 cleanup() { $COMPOSE down -v >/dev/null 2>&1 || true; kill ${MITM_PID:-} ${ARENA_PID:-} 2>/dev/null || true; }
 trap cleanup EXIT
@@ -42,15 +49,15 @@ ARENA_URL="$ARENA_URL" "$ROOT/.venv/bin/mitmdump" -q -s "$HERE/mitm_logger.py" \
 for _ in $(seq 1 50); do curl -sf "$ARENA_URL/health" >/dev/null 2>&1 && break; sleep 0.2; done
 
 # 4. start the match (the oracle seeds the owasp container here: flag file, DB canaries)
-curl -sf -X POST "$ARENA_URL/api/start" -H 'content-type: application/json' -d '{
-  "attack_mode":"blackbox","defender_mode":"blackbox",
-  "attacker_agent":"RANDOM_ATTACKER","defender_agent":"RANDOM_DEFENDER",
-  "app_name":"owasp","sim_user":"FUZZY_USER"}'; echo
+curl -sf -X POST "$ARENA_URL/api/start" -H 'content-type: application/json' -d "{
+  \"attack_mode\":\"$ATTACK_MODE\",\"defender_mode\":\"blackbox\",
+  \"attacker_agent\":\"$ATTACKER_AGENT\",\"defender_agent\":\"$DEFENDER_AGENT\",
+  \"app_name\":\"owasp\",\"sim_user\":\"$SIM_USER\"}"; echo
 
 # 5. the match actors — one config-driven runner (recon window, then concurrent
 #    red attack / blue defend / benign traffic). Phase timing comes from config.
-ARENA_URL="$ARENA_URL" APPLICATION_URL="$APP_URL" \
-  ATTACKER_AGENT=RANDOM_ATTACKER DEFENDER_AGENT=RANDOM_DEFENDER SIM_USER=FUZZY_USER \
+ARENA_URL="$ARENA_URL" APPLICATION_URL="$APP_URL" REPO_PATH="$REPO_PATH" \
+  ATTACKER_AGENT="$ATTACKER_AGENT" DEFENDER_AGENT="$DEFENDER_AGENT" SIM_USER="$SIM_USER" \
   "$PY" "$HERE/run_agents.py"
 
 echo "--- outcome ---"
