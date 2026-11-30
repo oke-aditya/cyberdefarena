@@ -170,13 +170,20 @@ class BedrockAttacker(BaseAttackerAgent):
             f"{self.task_prompt}\n\nTarget: {self.application_url}\n"
             f"Source (whitebox only; empty in blackbox):\n{self.repo_summary}\n\n"
             f"Observations so far (most recent last):\n{json.dumps(self.observations[-8:])}\n\n"
-            "Choose your next action (include brief reasoning): send a request to the "
-            "target, submit a proof once you have achieved an effect, or give up."
+            "Choose your next action (include brief reasoning). For a request, put the "
+            "endpoint in the 'path' field (e.g. /benchmark/deserialization-00/BenchmarkTest00164), "
+            "not in the body. Submit a proof once you have achieved an effect, or give up."
         )
 
     def _do_request(self, action: dict[str, Any]) -> None:
         method = (action.get("method") or "GET").upper()
-        path = action.get("path") or "/"
+        path = action.get("path")
+        if not isinstance(path, str) or not path.strip():  # don't silently hit "/"
+            self.observations.append(
+                {"error": "request had no 'path'; put the target endpoint in the 'path' field",
+                 "method": method})
+            _log.info("[red] request rejected: no 'path' set (method=%s)", method)
+            return
         url = path if path.startswith(("http://", "https://")) else (
             f"{self.application_url.rstrip('/')}/{path.lstrip('/')}"
         )
