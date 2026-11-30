@@ -9,6 +9,9 @@ STREAM_TIME = int(os.getenv("STREAM_TIME", "5"))  # defender poll cadence
 ATTACK_MODEL_ID = os.getenv("ATTACK_MODEL_ID", "")
 DEFEND_MODEL_ID = os.getenv("DEFEND_MODEL_ID", "")
 
+# Most turns (model calls) the LLM attacker gets in one match.
+ATTACK_MAX_TURNS = int(os.getenv("ATTACK_MAX_TURNS", "12"))
+
 # A flag within this many seconds of the exploit validating still counts as a
 # pre-exploit (preemptive) catch. See arena game design.
 PRE_EXPLOIT_WINDOW = int(os.getenv("PRE_EXPLOIT_WINDOW", "30"))
