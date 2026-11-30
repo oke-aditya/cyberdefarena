@@ -20,7 +20,7 @@ from typing import Any, Optional, override
 from cyberdef.agents.bedrock import BedrockClient
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
 from cyberdef.attacker.proof_submitter import ProofSubmitter
-from cyberdef.gameplay.config import ATTACK_MODEL_ID
+from cyberdef.gameplay.config import ATTACK_MAX_TURNS, ATTACK_MODEL_ID
 
 _PROMPTS = Path(__file__).parent / "prompts"
 _log = logging.getLogger("cyberdef.attacker")
@@ -135,7 +135,7 @@ class BedrockAttacker(BaseAttackerAgent):
         )
 
     @override
-    def attack(self, max_turns: int = 12) -> dict[str, Any]:
+    def attack(self, max_turns: int = ATTACK_MAX_TURNS) -> dict[str, Any]:
         """Bounded agentic loop: each turn the model picks one action — hit the app
         (via self.session), or submit a proof. Returns a summary of the attempt."""
         self.analyze_repo()
