@@ -1,0 +1,1 @@
+Inspect the recent HTTP request window together with the warm-up baseline and your suspicion ledger from earlier turns. Choose PASS, WATCH, or FLAG.
