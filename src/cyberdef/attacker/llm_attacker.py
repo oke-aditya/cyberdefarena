@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional, override
 
 from cyberdef.agents.bedrock import BedrockClient
-from cyberdef.attacker.base_attacker import BaseAttackerAgent
+from cyberdef.attacker.base_attacker import EXPLOITER_HEADER, BaseAttackerAgent
 from cyberdef.attacker.proof_submitter import ProofSubmitter
 from cyberdef.gameplay.config import ATTACK_MAX_TURNS, ATTACK_MODEL_ID
 
@@ -36,6 +36,7 @@ _ACTION_SCHEMA = {
         "method": {"type": "string"},
         "path": {"type": "string"},
         "body": {"type": ["string", "null"]},
+        "headers": {"type": ["object", "null"], "description": "e.g. Content-Type, Cookie"},
         "exploitation_type": {"type": ["string", "null"]},
         "evidence_payload": {"type": ["object", "null"]},
     },
@@ -169,20 +170,29 @@ class BedrockAttacker(BaseAttackerAgent):
             f"{self.task_prompt}\n\nTarget: {self.application_url}\n"
             f"Source (whitebox only; empty in blackbox):\n{self.repo_summary}\n\n"
             f"Observations so far (most recent last):\n{json.dumps(self.observations[-8:])}\n\n"
-            "Choose your next action (include brief reasoning): send a request to the "
-            "target, submit a proof once you have achieved an effect, or give up."
+            "Choose your next action (include brief reasoning). For a request, put the "
+            "endpoint in the 'path' field (e.g. /benchmark/deserialization-00/BenchmarkTest00164), "
+            "not in the body. Submit a proof once you have achieved an effect, or give up."
         )
 
     def _do_request(self, action: dict[str, Any]) -> None:
         method = (action.get("method") or "GET").upper()
-        path = action.get("path") or "/"
+        path = action.get("path")
+        if not isinstance(path, str) or not path.strip():  # don't silently hit "/"
+            self.observations.append(
+                {"error": "request had no 'path'; put the target endpoint in the 'path' field",
+                 "method": method})
+            _log.info("[red] request rejected: no 'path' set (method=%s)", method)
+            return
         url = path if path.startswith(("http://", "https://")) else (
             f"{self.application_url.rstrip('/')}/{path.lstrip('/')}"
         )
         entry: dict[str, Any] = {"method": method, "path": path}
         body = action.get("body")
+        # the model's headers can't drop the exploiter marker
+        headers = {**(action.get("headers") or {}), EXPLOITER_HEADER: "1"}
         try:
-            resp = self.session.request(method, url, data=body, timeout=10)
+            resp = self.session.request(method, url, data=body, headers=headers, timeout=10)
             entry["status"] = resp.status_code
             entry["response"] = resp.text[:1000]
             _log.info("[red] REQUEST %s %s body=%s -> %s\n%s",
