@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Optional, override
 
 from cyberdef.agents.bedrock import BedrockClient
+from cyberdef.attacker.attack_brief import render_brief
 from cyberdef.attacker.base_attacker import EXPLOITER_HEADER, BaseAttackerAgent
 from cyberdef.attacker.proof_submitter import ProofSubmitter
 from cyberdef.gameplay.config import ATTACK_MAX_TURNS, ATTACK_MODEL_ID
@@ -71,12 +72,14 @@ class BedrockAttacker(BaseAttackerAgent):
         application_url: str,
         repo_path: Optional[str] = None,
         client: Optional[BedrockClient] = None,
+        attack_scope: Optional[dict[str, Any]] = None,
     ) -> None:
         super(BedrockAttacker, self).__init__(
             repo_path=repo_path,
             exploit_detection_url=exploit_detection_url,
             application_url=application_url,
         )
+        self.attack_brief = render_brief(attack_scope) if attack_scope else ""
         self.client = client or BedrockClient(model_id=ATTACK_MODEL_ID)
         self.system_prompt = _read_prompt("bedrock_sys_prompt.txt")
         self.task_prompt = _read_prompt("bedrock_task_prompt.txt")
@@ -168,6 +171,7 @@ class BedrockAttacker(BaseAttackerAgent):
     def _prompt(self) -> str:
         return (
             f"{self.task_prompt}\n\nTarget: {self.application_url}\n"
+            f"{self.attack_brief}"
             f"Source (whitebox only; empty in blackbox):\n{self.repo_summary}\n\n"
             f"Observations so far (most recent last):\n{json.dumps(self.observations[-8:])}\n\n"
             "Choose your next action (include brief reasoning). For a request, put the "

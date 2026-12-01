@@ -46,11 +46,23 @@ def _benign():
     user.send_requests(count=8)
 
 
+def _attack_scope():
+    """The match's attack scope (targets + proof format) for the attacker. OWASP for now;
+    secrets are stripped inside the attacker. None if the app has no scope file."""
+    try:
+        from cyberdef.benchmarks.owasp.provision import load_attack_scope
+        return load_attack_scope()
+    except Exception as exc:
+        logging.warning("[red] attack scope unavailable (%s); attacker runs with no brief", exc)
+        return None
+
+
 def _red():
     time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker = ATTACKER_REGISTRY[os.environ.get("ATTACKER_AGENT", "RANDOM_ATTACKER")](
         exploit_detection_url=f"{ARENA}/api/attacker/proof", application_url=APP,
         repo_path=os.environ.get("REPO_PATH") or None,  # set in whitebox mode
+        attack_scope=_attack_scope(),
     )
     attacker.attack()
 
