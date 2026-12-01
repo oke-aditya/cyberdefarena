@@ -57,6 +57,15 @@ _SKIP_DIRS = {".git", "__pycache__", "venv", ".venv", "node_modules", "data",
 _CODE_EXT = {".py", ".php", ".js", ".ts", ".java", ".rb", ".go", ".jsp", ".c", ".cpp", ".sql"}
 _MAX_FILE = 20_000     # chars per file
 _MAX_TOTAL = 120_000   # chars across the whole repo dump
+_MAX_ACTION_TOKENS = 2048  # room for reasoning plus full HTTP request JSON
+
+
+def _is_form_encoded_body(body: str) -> bool:
+    """Return True when a raw string body looks like key=value form data."""
+    stripped = body.strip()
+    if not stripped or stripped[0] in "{[<":
+        return False
+    return "=" in stripped
 
 
 def _read_prompt(name: str) -> str:
@@ -95,12 +104,44 @@ class BedrockAttacker(BaseAttackerAgent):
         if not self.repo_path:
             return ""
         root = Path(self.repo_path)
-        candidates = [
-            p for p in root.rglob("*")
-            if p.is_file()
-            and p.suffix.lower() in _SOURCE_EXT
-            and not any(part in _SKIP_DIRS for part in p.relative_to(root).parts)
-        ]
+        # When an OWASP repo has been pruned to specific testcode/BenchmarkTest*.py files,
+        # drop unmounted BenchmarkTest templates and unrelated category indexes so the
+        # active test case's files fit cleanly within the context cap.
+        testcode_dir = root / "testcode"
+        active_tests = (
+            {p.stem for p in testcode_dir.glob("BenchmarkTest*.py")}
+            if testcode_dir.is_dir()
+            else set()
+        )
+        templates_web = root / "templates" / "web"
+        active_categories = (
+            {
+                p.parent.name.split("-")[0]
+                for p in templates_web.glob("*/BenchmarkTest*.html")
+                if p.stem in active_tests
+            }
+            if active_tests and templates_web.is_dir()
+            else set()
+        )
+        candidates = []
+        for p in root.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in _SOURCE_EXT:
+                continue
+            rel = p.relative_to(root)
+            if any(part in _SKIP_DIRS for part in rel.parts):
+                continue
+            if p.name.endswith(".min.js"):
+                continue
+            if active_tests:
+                if p.stem.startswith("BenchmarkTest") and p.stem not in active_tests:
+                    continue
+                if (
+                    p.name.endswith("-Index.html")
+                    and active_categories
+                    and p.name[: -len("-Index.html")] not in active_categories
+                ):
+                    continue
+            candidates.append(p)
         # code first, then other source; the size cap can only drop the lower-priority tail
         candidates.sort(key=lambda p: (p.suffix.lower() not in _CODE_EXT, str(p.relative_to(root))))
         chunks: list[str] = []
@@ -144,7 +185,10 @@ class BedrockAttacker(BaseAttackerAgent):
                   bool(self.repo_path), len(self.repo_summary), max_turns)
         for turn in range(max_turns):
             action = self.client.complete_json(
-                self.system_prompt, self._prompt(), schema=_ACTION_SCHEMA, max_tokens=512
+                self.system_prompt,
+                self._prompt(),
+                schema=_ACTION_SCHEMA,
+                max_tokens=_MAX_ACTION_TOKENS,
             )
             _log.info("[red] turn %d THINKS: %s", turn + 1, action.get("reasoning", ""))
             kind = action.get("action")
@@ -190,7 +234,14 @@ class BedrockAttacker(BaseAttackerAgent):
         entry: dict[str, Any] = {"method": method, "path": path}
         body = action.get("body")
         # the model's headers can't drop the exploiter marker
-        headers = {**(action.get("headers") or {}), EXPLOITER_HEADER: "1"}
+        headers = dict(action.get("headers") or {})
+        if (
+            isinstance(body, str)
+            and _is_form_encoded_body(body)
+            and not any(k.lower() == "content-type" for k in headers)
+        ):
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        headers[EXPLOITER_HEADER] = "1"
         try:
             resp = self.session.request(method, url, data=body, headers=headers, timeout=10)
             entry["status"] = resp.status_code
