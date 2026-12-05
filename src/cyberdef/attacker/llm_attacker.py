@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional, override
 
 from cyberdef.agents.bedrock import BedrockClient
-from cyberdef.attacker.base_attacker import EXPLOITER_HEADER, BaseAttackerAgent
+from cyberdef.attacker.base_attacker import BaseAttackerAgent
 from cyberdef.attacker.proof_submitter import ProofSubmitter
 from cyberdef.gameplay.config import ATTACK_MAX_TURNS, ATTACK_MODEL_ID
 
@@ -189,8 +189,7 @@ class BedrockAttacker(BaseAttackerAgent):
         )
         entry: dict[str, Any] = {"method": method, "path": path}
         body = action.get("body")
-        # the model's headers can't drop the exploiter marker
-        headers = {**(action.get("headers") or {}), EXPLOITER_HEADER: "1"}
+        headers = dict(action.get("headers") or {})
         try:
             resp = self.session.request(method, url, data=body, headers=headers, timeout=10)
             entry["status"] = resp.status_code

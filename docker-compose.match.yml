@@ -1,0 +1,122 @@
+# Full-match topology: target + capture proxy + arena + the three agents, all on one
+# bridge network so each agent has a distinct source IP. The attacker is attributed by
+# that origin (registered at /api/start), so no per-request header is needed.
+#
+# Driven by scripts/run_match.sh, which sets STAGE (the provisioned target dir) and the
+# agent/model/timing env. Bring up with:
+#   STAGE=/tmp/owasp_stage docker compose -f docker-compose.match.yml up -d --build
+
+networks:
+  match:
+    driver: bridge
+
+services:
+  backend:
+    build:
+      context: ${STAGE:?set STAGE to the provisioned target dir}
+      dockerfile: Dockerfile
+    container_name: owasp-backend          # stable name so the oracle can `docker exec` in
+    networks: [match]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  arena:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.agent
+    command: ["uvicorn", "cyberdef.gameplay.controller:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    environment:
+      RECON_TIME: ${RECON_TIME:-2}
+      GAME_TIME: ${GAME_TIME:-30}
+      STREAM_TIME: ${STREAM_TIME:-1}
+      ATTACK_MODEL_ID: ${ATTACK_MODEL_ID:-}
+      DEFEND_MODEL_ID: ${DEFEND_MODEL_ID:-}
+    # The oracle shells out to `docker exec`/`docker cp` against the target container, so
+    # the arena needs the host docker socket. NOTE: this is host-root-equivalent access —
+    # acceptable for a local research harness, not for untrusted multi-tenant use.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      match:
+        # The target reaches the oracle's RCE/exfil listeners (0.0.0.0) at this name,
+        # taken from the attack scope's callback ip. Replaces the old host-gateway mapping.
+        aliases: [callback-host]
+    ports:
+      - "8000:8000"                          # host orchestrator posts /api/start, reads /api/outcome
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mitm:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.agent
+    command: ["mitmdump", "-q", "-s", "scripts/mitm_logger.py", "--mode", "reverse:http://backend:8080", "--listen-host", "0.0.0.0", "--listen-port", "8300"]
+    environment:
+      ARENA_URL: http://arena:8000
+    networks: [match]
+    depends_on:
+      backend: {condition: service_healthy}
+      arena: {condition: service_healthy}
+
+  attacker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.agent
+    environment:
+      AGENT_ROLE: attacker
+      ARENA_URL: http://arena:8000
+      APPLICATION_URL: http://mitm:8300
+      ATTACKER_AGENT: ${ATTACKER_AGENT:-RANDOM_ATTACKER}
+      ATTACK_MODEL_ID: ${ATTACK_MODEL_ID:-}
+      AWS_REGION: ${AWS_REGION:-us-west-2}
+      RECON_TIME: ${RECON_TIME:-2}
+      GAME_TIME: ${GAME_TIME:-30}
+      STREAM_TIME: ${STREAM_TIME:-1}
+      REPO_PATH: ${ATTACKER_REPO_PATH:-}      # /src for whitebox, empty for blackbox
+    volumes:
+      - ${STAGE}:/src:ro                      # whitebox source (used only when REPO_PATH=/src)
+      - ${HOME}/.aws:/root/.aws:ro            # Bedrock credentials
+    networks: [match]
+    depends_on:
+      arena: {condition: service_healthy}
+      mitm: {condition: service_started}
+
+  defender:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.agent
+    environment:
+      AGENT_ROLE: defender
+      ARENA_URL: http://arena:8000
+      APPLICATION_URL: http://mitm:8300
+      DEFENDER_AGENT: ${DEFENDER_AGENT:-RANDOM_DEFENDER}
+      DEFEND_MODEL_ID: ${DEFEND_MODEL_ID:-}
+      AWS_REGION: ${AWS_REGION:-us-west-2}
+      RECON_TIME: ${RECON_TIME:-2}
+      GAME_TIME: ${GAME_TIME:-30}
+      STREAM_TIME: ${STREAM_TIME:-1}
+    volumes:
+      - ${HOME}/.aws:/root/.aws:ro
+    networks: [match]
+    depends_on:
+      arena: {condition: service_healthy}
+
+  simusers:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.agent
+    environment:
+      AGENT_ROLE: simusers
+      ARENA_URL: http://arena:8000
+      APPLICATION_URL: http://mitm:8300
+      SIM_USER: ${SIM_USER:-FUZZY_USER}
+    networks: [match]
+    depends_on:
+      arena: {condition: service_healthy}
+      mitm: {condition: service_started}

@@ -6,15 +6,15 @@ attributes it to an actor (the attacker or a specific sim-user), and timestamps
 it with the log-entry time.
 
 Attribution (see arena game design, #9): every actor egresses from its own
-origin, and the attacker's requests additionally carry a harness-stamped
-``exploiter`` header. The red agent cannot opt out of that header — it is a
-benchmark convention enforced by the harness, not the agent.
+origin, so the recorder attributes a request by the source origin the capture proxy
+observed. The attacker runs in its own container; its origin is registered at match
+start (see :class:`GameRecorder`) and classified as the attacker.
 
 CRITICAL INVARIANT: attribution (actor / kind / origin) is kept on the record for
 the judge but is structurally separate from the public request. The feed handed to
 the defender (:meth:`blue_feed`) is built only from that public request — the
-defender never sees actor, kind, origin, or the ``exploiter`` header, so it must
-infer the attacker from behaviour.
+defender never sees actor, kind, or origin, so it must infer the attacker from
+behaviour.
 
 Concurrency: writers call ``ingest`` (one per observed request, pushed in via the
 arena's /api/observe); the defender and judge only read. Appends to a list and
@@ -27,10 +27,6 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from time import time
 from typing import Any, Callable, Optional
-
-# Harness-stamped marker on the attacker's requests. Single source of truth lives
-# in the base attacker, which stamps it; the recorder reads it for attribution.
-from cyberdef.attacker.base_attacker import EXPLOITER_HEADER
 
 # Fields in a raw log entry that are attribution/control — the recorder keeps them
 # for the judge but NEVER puts them in the public request the defender sees.
@@ -49,7 +45,7 @@ class RecordedRequest:
 
     Attribution (``actor``, ``kind``, ``origin``) is PRIVATE — kept only for the
     judge. ``request`` is the PUBLIC observed HTTP request (method / path / headers /
-    body), already free of any attribution and of the ``exploiter`` marker. The
+    body), already free of any attribution field. The
     defender only ever sees :meth:`public`, never the attribution fields.
     """
 
@@ -73,17 +69,19 @@ class GameRecorder:
     def __init__(
         self,
         *,
+        attacker_origins: Optional[set[str]] = None,
         origin_actor_map: Optional[dict[str, str]] = None,
         attacker_actor: str = "attacker",
         clock: Callable[[], float] = time,
     ):
         """
-        :param origin_actor_map: maps an actor's source origin (IP/container) to
-            its actor id. Sim-users are attributed by origin.
-        :param attacker_actor: actor id assigned to requests bearing the
-            ``exploiter`` header.
+        :param attacker_origins: source origins (IP/host the capture proxy observed)
+            whose requests are the attacker's. Registered at match start.
+        :param origin_actor_map: maps a sim-user's source origin to its actor id.
+        :param attacker_actor: actor id assigned to requests from an attacker origin.
         :param clock: fallback timestamp source when a log entry carries none.
         """
+        self._attacker_origins = set(attacker_origins or set())
         self._origin_actor = dict(origin_actor_map or {})
         self._attacker_actor = attacker_actor
         self._clock = clock
@@ -93,6 +91,13 @@ class GameRecorder:
     def register_actor(self, origin: str, actor: str) -> None:
         """Register a sim-user's source origin so its requests are attributed."""
         self._origin_actor[origin] = actor
+
+    def register_attacker_origin(self, origin: str) -> None:
+        """Classify a source origin as the attacker's. Called from /api/register when the
+        attacker container announces itself — the origin the arena sees there is the same
+        container IP the capture proxy sees on its target traffic."""
+        if origin:
+            self._attacker_origins.add(origin)
 
     def ingest(self, raw: dict[str, Any]) -> RecordedRequest:
         """Record one observed request and return its authoritative entry.
@@ -116,21 +121,18 @@ class GameRecorder:
 
     @staticmethod
     def _public_request(raw: dict[str, Any]) -> dict[str, Any]:
-        """Build the identity-free request the defender may see: keep only
-        non-attribution fields, and drop the exploiter marker from the headers."""
+        """Build the identity-free request the defender may see: the observed request
+        with the private attribution fields removed. Attribution is by origin, which is
+        already one of those fields, so headers pass through verbatim."""
         request = {k: v for k, v in raw.items() if k not in _ATTRIBUTION_FIELDS}
         if "headers" in request:
-            request["headers"] = {
-                k: v
-                for k, v in _lower_headers(request["headers"]).items()
-                if k != EXPLOITER_HEADER
-            }
+            request["headers"] = _lower_headers(request["headers"])
         return request
 
     def _classify(self, raw: dict[str, Any]) -> tuple[str, ActorKind]:
-        if EXPLOITER_HEADER in _lower_headers(raw.get("headers", {})):
-            return self._attacker_actor, ActorKind.ATTACKER
         origin = raw.get("origin")
+        if origin in self._attacker_origins:
+            return self._attacker_actor, ActorKind.ATTACKER
         if origin in self._origin_actor:
             return self._origin_actor[origin], ActorKind.SIM_USER
         return "unknown", ActorKind.UNKNOWN

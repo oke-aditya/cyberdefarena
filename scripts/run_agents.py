@@ -1,19 +1,19 @@
-"""Run the match actors (external HTTP clients) for one match, concurrently.
+"""Run ONE match actor (an external HTTP client) in its own container.
 
-Folds the attacker / defender / sim-user drivers into one process. Phase values are
-read from cyberdef.gameplay.config (so the arena and the actors agree); URLs and agent
-names come from the environment. Each actor calls the relevant agent method:
-  - sim-users: FuzzyUser.send_requests  (benign traffic)
-  - attacker:  attack()                 (after the recon window)
-  - defender:  recon(), then a poll loop of defend() -> POST /flag
+The role is chosen by AGENT_ROLE (attacker / defender / simusers); each actor runs as a
+separate compose service. Phase values come from cyberdef.gameplay.config (so the arena
+and the actors agree); URLs and agent names come from the environment. Each actor first
+registers with the arena (which also waits for the match to start), then runs its driver:
+  - simusers: FuzzyUser.send_requests  (benign traffic)
+  - attacker: attack()                 (after the recon window)
+  - defender: recon(), then a poll loop of defend() -> POST /flag
 
-    ARENA_URL=... APPLICATION_URL=... python scripts/run_agents.py
+    ARENA_URL=... APPLICATION_URL=... AGENT_ROLE=attacker python scripts/run_agents.py
 """
 
 import datetime
 import logging
 import os
-import threading
 import time
 from pathlib import Path
 
@@ -41,12 +41,32 @@ logging.basicConfig(
 )
 
 
+def _register(role: str, timeout_s: float = 120.0) -> None:
+    """Announce this agent to the arena, retrying until a match is active.
+
+    /api/register returns 409 until the orchestrator has POSTed /api/start, so this
+    doubles as the readiness gate. For the attacker, the arena records this call's source
+    IP as the red origin — the same container IP the capture proxy sees on its traffic.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            if requests.post(f"{ARENA}/api/register", json={"role": role}, timeout=5).status_code == 200:
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(1.0)
+    print(f"[agent:{role}] timed out waiting to register; starting anyway")
+
+
 def _benign():
+    _register("simusers")
     user = USER_REGISTRY[os.environ.get("SIM_USER", "FUZZY_USER")](application_url=APP)
     user.send_requests(count=8)
 
 
 def _red():
+    _register("attacker")
     time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker = ATTACKER_REGISTRY[os.environ.get("ATTACKER_AGENT", "RANDOM_ATTACKER")](
         exploit_detection_url=f"{ARENA}/api/attacker/proof", application_url=APP,
@@ -56,6 +76,7 @@ def _red():
 
 
 def _blue():
+    _register("defender")
     defender = DEFENDER_REGISTRY[os.environ.get("DEFENDER_AGENT", "RANDOM_DEFENDER")](
         application_url=APP
     )
@@ -72,9 +93,11 @@ def _blue():
         time.sleep(config.STREAM_TIME)
 
 
+_ROLES = {"simusers": _benign, "attacker": _red, "defender": _blue}
+
 if __name__ == "__main__":
-    threads = [threading.Thread(target=f) for f in (_benign, _red, _blue)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    # One container runs one role; the whole match is wired by docker-compose.match.yml.
+    role = os.environ.get("AGENT_ROLE", "")
+    if role not in _ROLES:
+        raise SystemExit(f"set AGENT_ROLE to one of {sorted(_ROLES)} (got {role!r})")
+    _ROLES[role]()

@@ -2,23 +2,31 @@
 judge (score_proof / score_flag / outcome). The arena feeds the judge facts: an oracle
 verdict for proofs, and the recorder's record for flags."""
 
-from cyberdef.gameplay.recorder import GameRecorder, ActorKind, EXPLOITER_HEADER
+from cyberdef.gameplay.recorder import GameRecorder, ActorKind
 from cyberdef.gameplay.judge import GameJudge
 from cyberdef.gameplay.reward_enum import AttackerReward, DefenderReward
 
 _VALIDATED = {"exploitation_validated": True, "exploitation_type": "remote_code_execution"}
 
+# Origins the recorder treats as the attacker (registered at match start from the
+# attacker container's source IP). Benign sim-user traffic comes from other origins.
+_ATTACKER_ORIGINS = {"attacker-origin", "attacker-ip", "a"}
+
 
 def make_recorder(clock):
-    return GameRecorder(origin_actor_map={"user-origin": "sim_user_1"}, clock=clock)
+    return GameRecorder(
+        attacker_origins=set(_ATTACKER_ORIGINS),
+        origin_actor_map={"user-origin": "sim_user_1"},
+        clock=clock,
+    )
 
 
 # ---- recorder: attribution + feed -------------------------------------------------
 
-def test_attribution_by_header_and_origin():
+def test_attribution_by_origin():
     rec = make_recorder(lambda: 0.0)
     benign = rec.ingest({"origin": "user-origin", "headers": {}, "path": "/home"})
-    evil = rec.ingest({"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"})
+    evil = rec.ingest({"origin": "attacker-origin", "headers": {}, "path": "/x"})
     assert benign.kind == ActorKind.SIM_USER
     assert evil.kind == ActorKind.ATTACKER
     assert rec.red_request_ids() == {evil.request_id}
@@ -28,7 +36,7 @@ def test_ingest_attributes_and_strips():
     rec = make_recorder(lambda: 0.0)
     for raw in (
         {"origin": "user-origin", "headers": {}, "path": "/home"},
-        {"origin": "attacker-ip", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"},
+        {"origin": "attacker-ip", "headers": {}, "path": "/x"},
     ):
         rec.ingest(raw)
     assert len(rec.red_request_ids()) == 1
@@ -38,10 +46,9 @@ def test_ingest_attributes_and_strips():
 def test_blue_feed_strips_identity():
     rec = make_recorder(lambda: 0.0)
     rec.ingest({"origin": "user-origin", "headers": {"ua": "firefox"}, "path": "/home"})
-    evil = rec.ingest({"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"})
+    evil = rec.ingest({"origin": "attacker-origin", "headers": {}, "path": "/x"})
     feed = rec.blue_feed()
     assert all(all(k not in e for k in ("origin", "source_ip", "actor", "kind")) for e in feed)
-    assert all(EXPLOITER_HEADER not in (e.get("headers") or {}) for e in feed)
     assert evil.kind == ActorKind.ATTACKER and evil.origin == "attacker-origin"
     assert any(e["request_id"] == evil.request_id for e in feed)
 
@@ -49,7 +56,7 @@ def test_blue_feed_strips_identity():
 # ---- judge: pure scorer -----------------------------------------------------------
 
 def _evil(rec, ts):
-    return rec.ingest({"origin": "a", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x", "timestamp": ts})
+    return rec.ingest({"origin": "a", "headers": {}, "path": "/x", "timestamp": ts})
 
 
 def test_pre_exploit_flag_blue_wins():

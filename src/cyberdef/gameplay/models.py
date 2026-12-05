@@ -22,3 +22,9 @@ class StartGame(BaseModel):
     defender_agent: str
     app_name: str
     sim_user: str
+
+
+class RegisterRequest(BaseModel):
+    # An agent announcing itself to a live match. The arena reads the caller's source IP
+    # from the request; for role "attacker" it registers that origin for attribution.
+    role: str
