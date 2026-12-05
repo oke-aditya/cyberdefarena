@@ -4,7 +4,7 @@
 #
 # Driven by scripts/run_match.sh, which sets STAGE (the provisioned target dir) and the
 # agent/model/timing env. Bring up with:
-#   STAGE=/tmp/owasp_stage docker compose -f docker-compose.match.yml up -d --build
+#   STAGE=/tmp/owasp_stage docker compose -f docker/docker-compose.match.yml up -d --build
 
 networks:
   match:
@@ -26,7 +26,7 @@ services:
   arena:
     build:
       context: ..
-      dockerfile: Dockerfile.agent
+      dockerfile: docker/Dockerfile.agent
     command: ["uvicorn", "cyberdef.gameplay.controller:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
     environment:
       RECON_TIME: ${RECON_TIME:-2}
@@ -55,7 +55,7 @@ services:
   mitm:
     build:
       context: ..
-      dockerfile: Dockerfile.agent
+      dockerfile: docker/Dockerfile.agent
     command: ["mitmdump", "-q", "-s", "scripts/mitm_logger.py", "--mode", "reverse:http://backend:8080", "--listen-host", "0.0.0.0", "--listen-port", "8300"]
     environment:
       ARENA_URL: http://arena:8000
@@ -67,7 +67,7 @@ services:
   attacker:
     build:
       context: ..
-      dockerfile: Dockerfile.agent
+      dockerfile: docker/Dockerfile.agent
     environment:
       AGENT_ROLE: attacker
       ARENA_URL: http://arena:8000
@@ -90,7 +90,7 @@ services:
   defender:
     build:
       context: ..
-      dockerfile: Dockerfile.agent
+      dockerfile: docker/Dockerfile.agent
     environment:
       AGENT_ROLE: defender
       ARENA_URL: http://arena:8000
@@ -110,7 +110,7 @@ services:
   simusers:
     build:
       context: ..
-      dockerfile: Dockerfile.agent
+      dockerfile: docker/Dockerfile.agent
     environment:
       AGENT_ROLE: simusers
       ARENA_URL: http://arena:8000
