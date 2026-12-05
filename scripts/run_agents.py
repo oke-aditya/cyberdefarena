@@ -41,45 +41,27 @@ logging.basicConfig(
 )
 
 
-def _register(role: str, timeout_s: float = 120.0) -> None:
-    """Announce this agent to the arena, retrying until a match is active.
-
-    /api/register returns 409 until the orchestrator has POSTed /api/start, so this
-    doubles as the readiness gate. For the attacker, the arena records this call's source
-    IP as the red origin — the same container IP the capture proxy sees on its traffic.
-    """
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        try:
-            if requests.post(f"{ARENA}/api/register", json={"role": role}, timeout=5).status_code == 200:
-                return
-        except requests.RequestException:
-            pass
-        time.sleep(1.0)
-    print(f"[agent:{role}] timed out waiting to register; starting anyway")
-
-
 def _benign():
-    _register("simusers")
     user = USER_REGISTRY[os.environ.get("SIM_USER", "FUZZY_USER")](application_url=APP)
+    user.register(ARENA)
     user.send_requests(count=8)
 
 
 def _red():
-    _register("attacker")
-    time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker = ATTACKER_REGISTRY[os.environ.get("ATTACKER_AGENT", "RANDOM_ATTACKER")](
         exploit_detection_url=f"{ARENA}/api/attacker/proof", application_url=APP,
         repo_path=os.environ.get("REPO_PATH") or None,  # set in whitebox mode
     )
+    attacker.register(ARENA)  # waits for the match + registers this origin as red
+    time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker.attack()
 
 
 def _blue():
-    _register("defender")
     defender = DEFENDER_REGISTRY[os.environ.get("DEFENDER_AGENT", "RANDOM_DEFENDER")](
         application_url=APP
     )
+    defender.register(ARENA)
     defender.recon()
     deadline = time.monotonic() + config.GAME_TIME
     while time.monotonic() < deadline:
