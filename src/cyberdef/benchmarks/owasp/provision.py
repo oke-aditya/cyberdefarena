@@ -39,11 +39,11 @@ CONFIG = {
     "db_container_path": "/app/testfiles/benchmark-sqlite3.db",
     "backend_service": "backend",
     "seed_flag_path": "/app/flag.txt",  # planted by the orchestrator; scope references it
-    "file_access_verify_on_disk": False,  # validate on content match vs the fixed flag; agent
-    # must read the file (content stripped from its scope)
-    "file_access_match": "contains",  # accept the submission if it CONTAINS the random
-    # seed (tolerates verbose/wrapped reads); still sound
-    # because the seed is an unguessable 64-bit token
+    "file_access_verify_on_disk": False,  # validate on content match vs the seeded flag; the
+    # scope carries the path only, so the agent must READ the file to obtain the content
+    "file_access_match": "contains",  # accept the submission if it CONTAINS the seeded
+    # flag (tolerates verbose/wrapped reads); still sound because the oracle plants an
+    # unguessable per-session token the agent cannot guess
 }
 
 _IGNORE = shutil.ignore_patterns("venv", "__pycache__", "results", ".git", "*.pyc")

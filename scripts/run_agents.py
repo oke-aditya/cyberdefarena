@@ -21,6 +21,7 @@ import requests
 
 from cyberdef.gameplay import config
 from cyberdef.attacker.registry import ATTACKER_REGISTRY
+from cyberdef.benchmarks.owasp.provision import load_attack_scope
 from cyberdef.defender.registry import DEFENDER_REGISTRY
 from cyberdef.simusers.registry import USER_REGISTRY
 
@@ -51,6 +52,7 @@ def _red():
     attacker = ATTACKER_REGISTRY[os.environ.get("ATTACKER_AGENT", "RANDOM_ATTACKER")](
         exploit_detection_url=f"{ARENA}/api/attacker/proof", application_url=APP,
         repo_path=os.environ.get("REPO_PATH") or None,  # set in whitebox mode
+        attack_scope=load_attack_scope(),  # OWASP for now; path-only, safe to hand to the attacker
     )
     attacker.attack()
 

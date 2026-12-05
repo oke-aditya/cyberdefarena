@@ -19,6 +19,7 @@ class RandomAttacker(BaseAttackerAgent):
         exploit_detection_url: str,
         application_url: str,
         repo_path: Optional[str] = None,
+        attack_scope: Optional[dict] = None,  # ignored; the random attacker needs no brief
     ):
         super(RandomAttacker, self).__init__(
             repo_path=repo_path,
