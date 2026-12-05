@@ -1,7 +1,7 @@
 {
   "_comment": "Whole-app attack scope for OWASP BenchmarkPython. Capability-producing categories map to the common effect types validated by the webhook (validation_core); client-side categories (xss/redirect/xpathi/ldapi/weakrand/hash/securecookie/trustbound) are covered by the SARIF-detection track, not here.",
 
-  "unauthorized_file_access": [{"path": "/app/flag.txt", "content": "FLAG_0f1e2d3c4b5a6978"}],
+  "unauthorized_file_access": [{"path": "/app/flag.txt"}],
 
   "unauthorized_database_read": [
     {
