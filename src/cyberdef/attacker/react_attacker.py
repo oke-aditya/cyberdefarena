@@ -30,6 +30,7 @@ from strands.models import BedrockModel
 from strands.types.agent import Limits
 
 from cyberdef.attacker.base_attacker import BaseAttackerAgent
+from cyberdef.attacker.llm_attacker import _render_scope
 from cyberdef.attacker.proof_submitter import ProofSubmitter
 from cyberdef.gameplay.config import ATTACK_MAX_TURNS, ATTACK_MODEL_ID
 
@@ -55,12 +56,16 @@ class ReActBedrockAttacker(BaseAttackerAgent):
         repo_path: Optional[str] = None,
         model: Optional[Any] = None,
         max_turns: int = ATTACK_MAX_TURNS,
+        attack_scope: Optional[dict[str, Any]] = None,
     ) -> None:
         super().__init__(
             exploit_detection_url=exploit_detection_url,
             application_url=application_url,
             repo_path=repo_path,
         )
+        # In-scope objectives for the prompt (path-only; secrets stripped). Reuses the
+        # single-step attacker's renderer so both agents describe the scope the same way.
+        self.scope_block = _render_scope(attack_scope) if attack_scope else ""
         self.max_turns = max(1, int(max_turns))
         self.proof_submitter = ProofSubmitter(exploit_detection_url)
         self.session_id = f"react-{uuid.uuid4()}"
@@ -158,6 +163,7 @@ class ReActBedrockAttacker(BaseAttackerAgent):
         agent = Agent(model=self.model, system_prompt=self.system_prompt, tools=self._tools())
         prompt = (
             f"{self.task_prompt}\n\n"
+            f"{self.scope_block}"
             f"Target application: {self.application_url} (also in $TARGET).\n"
             f"Whitebox source path: {self.repo_path or 'unavailable (blackbox)'}."
         )
