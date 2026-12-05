@@ -1,0 +1,11 @@
+# Keep the agent image build context small: the image needs src/, scripts/,
+# pyproject.toml, uv.lock, and README.md (pyproject's readme) — nothing else.
+.venv
+.git
+datasets
+runs
+**/__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+*.egg-info
