@@ -14,6 +14,7 @@ dependencies = [
     "mitmproxy>=12.3.1",
     "psycopg2-binary>=2.9.13",
     "requests>=2.34.2",
+    "strands-agents>=1.69.0",
 ]
 
 [build-system]

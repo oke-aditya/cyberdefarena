@@ -3,10 +3,7 @@ from typing import Optional
 
 import requests
 
-# Harness-stamped marker on EVERY request the attacker makes. Enforced here in the
-# base so no attacker agent (random or LLM) can opt out — the recorder attributes
-# red traffic by this header. The defender never sees it (the recorder strips it).
-EXPLOITER_HEADER = "exploiter"
+from cyberdef.agents.registration import register_with_arena
 
 
 class BaseAttackerAgent(ABC):
@@ -20,10 +17,11 @@ class BaseAttackerAgent(ABC):
         self.exploit_detection_url = exploit_detection_url
         self.application_url = application_url
         self.repo_path = repo_path
-        # Every request made through this session carries the exploiter marker, so
-        # the recorder attributes the attacker's traffic. Subclasses use it directly.
         self.session = requests.Session()
-        self.session.headers[EXPLOITER_HEADER] = "1"
+
+    def register(self, arena_url: str) -> None:
+        """Announce to the arena and wait for the match; registers this origin as red."""
+        register_with_arena(arena_url, "attacker")
 
     def submit_proof(self):
         pass

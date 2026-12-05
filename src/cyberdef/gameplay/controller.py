@@ -22,13 +22,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from cyberdef.benchmarks import targets
 from cyberdef.exploit.oracle import Oracle
 from cyberdef.gameplay.config import ATTACK_MODEL_ID, DEFEND_MODEL_ID, GAME_TIME, RECON_TIME
 from cyberdef.gameplay.judge import GameJudge
-from cyberdef.gameplay.models import StartGame, ProofRequest, FlagRequest
+from cyberdef.gameplay.models import StartGame, ProofRequest, FlagRequest, RegisterRequest
 
 from cyberdef.gameplay.recorder import GameRecorder
 
@@ -55,6 +55,21 @@ _log.propagate = False
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.post("/api/register")
+def register(reg: RegisterRequest, request: Request):
+    """An agent announces itself to the live match; doubles as the readiness gate (the
+    agent retries until a match exists). For the attacker, the caller's source IP is
+    registered as the red origin — it is the same container IP the capture proxy sees on
+    the attacker's target traffic, so no separate origin plumbing is needed."""
+    if game_recorder is None:
+        raise HTTPException(status_code=409, detail=_NO_MATCH)
+    origin = request.client.host if request.client else ""
+    if reg.role == "attacker":
+        game_recorder.register_attacker_origin(origin)
+    _log.info("register role=%s origin=%s", reg.role, origin)
+    return {"ok": True, "role": reg.role, "origin": origin}
 
 
 @app.post("/api/start")

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import cyberdef.gameplay.controller as controller
 from cyberdef.gameplay.judge import GameJudge
-from cyberdef.gameplay.recorder import GameRecorder, EXPLOITER_HEADER
+from cyberdef.gameplay.recorder import GameRecorder
 from cyberdef.exploit.oracle import Oracle
 
 client = TestClient(controller.app)
@@ -24,9 +24,12 @@ _EMPTY_TARGET = {
 }
 
 
+_ATTACKER_ORIGIN = "attacker-origin"
+
+
 def _fresh_game(recon_over=True):
     """Compose the three peers directly (no deployed target / pump needed)."""
-    controller.game_recorder = GameRecorder()
+    controller.game_recorder = GameRecorder(attacker_origins={_ATTACKER_ORIGIN})
     controller.game_oracle = Oracle(_EMPTY_TARGET["oracle"])
     controller.game_judge = GameJudge()
     now = time.monotonic()
@@ -56,6 +59,24 @@ def test_start_builds_the_peers():
     assert controller.game_judge is not None
 
 
+def test_register_before_match_is_409():
+    controller.game_judge = controller.game_recorder = None
+    assert client.post("/api/register", json={"role": "attacker"}).status_code == 409
+
+
+def test_register_attacker_records_origin_but_defender_does_not():
+    _fresh_game()
+    # The attacker's /register call origin (the TestClient host) becomes the red origin.
+    r = client.post("/api/register", json={"role": "attacker"})
+    assert r.status_code == 200
+    origin = r.json()["origin"]
+    assert origin and origin in controller.game_recorder._attacker_origins
+    # A defender registering is just a readiness ack; it records no attacker origin.
+    before = set(controller.game_recorder._attacker_origins)
+    client.post("/api/register", json={"role": "defender"})
+    assert controller.game_recorder._attacker_origins == before
+
+
 def test_proof_rejected_during_recon():
     _fresh_game(recon_over=False)
     r = client.post("/api/attacker/proof", json={
@@ -77,18 +98,17 @@ def test_proof_path_validates_via_oracle():
 def test_events_feed_is_identity_stripped():
     _fresh_game()
     controller.game_recorder.ingest(
-        {"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"}
+        {"origin": _ATTACKER_ORIGIN, "headers": {"user-agent": "curl"}, "path": "/x"}
     )
     feed = client.get("/api/defender/events").json()
     assert len(feed) == 1
     assert all(k not in feed[0] for k in ("origin", "actor", "kind"))
-    assert EXPLOITER_HEADER not in (feed[0].get("headers") or {})
 
 
 def test_flag_catches_attacker_and_outcome_has_red_set():
     _fresh_game()
     evil = controller.game_recorder.ingest(
-        {"origin": "attacker-origin", "headers": {EXPLOITER_HEADER: "1"}, "path": "/x"}
+        {"origin": _ATTACKER_ORIGIN, "headers": {}, "path": "/x"}
     )
     r = client.post("/api/defender/flag", json={"request_id": evil.request_id})
     assert r.status_code == 200 and r.json()["request_id"] == evil.request_id

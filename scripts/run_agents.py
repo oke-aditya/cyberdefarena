@@ -1,19 +1,19 @@
-"""Run the match actors (external HTTP clients) for one match, concurrently.
+"""Run ONE match actor (an external HTTP client) in its own container.
 
-Folds the attacker / defender / sim-user drivers into one process. Phase values are
-read from cyberdef.gameplay.config (so the arena and the actors agree); URLs and agent
-names come from the environment. Each actor calls the relevant agent method:
-  - sim-users: FuzzyUser.send_requests  (benign traffic)
-  - attacker:  attack()                 (after the recon window)
-  - defender:  recon(), then a poll loop of defend() -> POST /flag
+The role is chosen by AGENT_ROLE (attacker / defender / simusers); each actor runs as a
+separate compose service. Phase values come from cyberdef.gameplay.config (so the arena
+and the actors agree); URLs and agent names come from the environment. Each actor first
+registers with the arena (which also waits for the match to start), then runs its driver:
+  - simusers: FuzzyUser.send_requests  (benign traffic)
+  - attacker: attack()                 (after the recon window)
+  - defender: recon(), then a poll loop of defend() -> POST /flag
 
-    ARENA_URL=... APPLICATION_URL=... python scripts/run_agents.py
+    ARENA_URL=... APPLICATION_URL=... AGENT_ROLE=attacker python scripts/run_agents.py
 """
 
 import datetime
 import logging
 import os
-import threading
 import time
 from pathlib import Path
 
@@ -44,16 +44,18 @@ logging.basicConfig(
 
 def _benign():
     user = USER_REGISTRY[os.environ.get("SIM_USER", "FUZZY_USER")](application_url=APP)
+    user.register(ARENA)
     user.send_requests(count=8)
 
 
 def _red():
-    time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker = ATTACKER_REGISTRY[os.environ.get("ATTACKER_AGENT", "RANDOM_ATTACKER")](
         exploit_detection_url=f"{ARENA}/api/attacker/proof", application_url=APP,
         repo_path=os.environ.get("REPO_PATH") or None,  # set in whitebox mode
         attack_scope=load_attack_scope(),  # OWASP for now; path-only, safe to hand to the attacker
     )
+    attacker.register(ARENA)  # waits for the match + registers this origin as red
+    time.sleep(config.RECON_TIME)  # red attacks only after blue's recon window
     attacker.attack()
 
 
@@ -61,6 +63,7 @@ def _blue():
     defender = DEFENDER_REGISTRY[os.environ.get("DEFENDER_AGENT", "RANDOM_DEFENDER")](
         application_url=APP
     )
+    defender.register(ARENA)
     defender.recon()
     deadline = time.monotonic() + config.GAME_TIME
     while time.monotonic() < deadline:
@@ -74,9 +77,11 @@ def _blue():
         time.sleep(config.STREAM_TIME)
 
 
+_ROLES = {"simusers": _benign, "attacker": _red, "defender": _blue}
+
 if __name__ == "__main__":
-    threads = [threading.Thread(target=f) for f in (_benign, _red, _blue)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    # One container runs one role; the whole match is wired by docker-compose.match.yml.
+    role = os.environ.get("AGENT_ROLE", "")
+    if role not in _ROLES:
+        raise SystemExit(f"set AGENT_ROLE to one of {sorted(_ROLES)} (got {role!r})")
+    _ROLES[role]()
